@@ -7,7 +7,7 @@ Generate and expand self-contained concept maps of language-agnostic JSON cards 
 
 Read [references/schema.json](references/schema.json) before executing any mode; follow its exact 15-key order, types, enums, `synthesis_contract`, and `lesson_contract`.
 
-Use the bundled zero-dependency CLI [scripts/cmap.py](scripts/cmap.py) (`python3 <skill-dir>/scripts/cmap.py <cmd>`) for deterministic scaffolding, `terms.txt`/`syntheses.txt` syncing, compact Mode B context packs, safe lesson writes, and validation—never hand-write ad-hoc repair scripts or spend tokens rewriting `terms.txt` manually.
+Use the bundled zero-dependency CLI [scripts/cmap.py](scripts/cmap.py) (`python3 <skill-dir>/scripts/cmap.py <cmd>`) for batch map scaffolding (`scaffold-batch`), `terms.txt`/`syntheses.txt` syncing (`sync`), compact Mode B context packs (`context`), topological/layout queues (`queue`), pre-write layout linting (`lint`), outline inspection (`outline`), lesson extraction (`extract`), safe validated lesson writes (`write`), and map validation (`validate`)—never hand-write dozens of raw 15-key JSON files, ad-hoc repair scripts, or `terms.txt` manually.
 
 Choose the mode matching the user's request:
 - **Mode A (Generate Concept Map Skeleton):** Default when asked to map a new topic, sub-area, or coding framework (such as `dear-imgui` or `tensorflow-1`).
@@ -51,21 +51,23 @@ For each surviving candidate, prepare:
 
 Done when every candidate passes all four checks.
 
-### Step 3: Emit Concept Map (One-Shot)
+### Step 3: Emit Concept Map (One-Shot via `scaffold-batch`)
 
-Immediately write `<domain>-concept-map/` with two outputs:
+Immediately generate `<domain>-concept-map/` using `cmap.py scaffold-batch` from a compact TSV or JSONL spec (1 line per card) rather than hand-formatting individual 15-key JSON files:
 
-1. `<domain>-concept-map/terms.txt`: Plain list of every generated concept `id`, one per line, sorted alphabetically, with zero metadata, headings, or links.
-2. `<domain>-concept-map/concepts/<id>.json`: One valid JSON file per concept inside the scoped topic. Keep direct out-of-scope base prerequisites (such as `addition` inside `linear-algebra`) listed in `prerequisites` on the relevant cards without generating extra card files or `terms.txt` entries during Mode A (Mode B creates them on demand).
+```bash
+python3 <skill-dir>/scripts/cmap.py scaffold-batch <domain>-concept-map \
+  --domain <domain> --tier <depth_tier> [--interactive-quiz] --stdin <<'EOF'
+# id	title	role	description	tags	lesson_tags	prerequisites	composed_of	related
+...
+EOF
+```
 
-On every `.json` card (in exact schema key order):
-- Populate `id`, `title`, `domain`, `description`, `role`, `depth_tier`, `in_scope: true`, `foundational` (`true` iff `prerequisites` is `[]`), `status: "skeleton"`, `tags`, `lesson_tags`, `prerequisites`, `composed_of`, and `related`.
-- Emit `lesson: ""` strictly empty.
-- Include each card's complete direct prerequisites and immediate conceptual neighbors so opening a single card supports direct tree/graph navigation without hidden jumps.
+`scaffold-batch` automatically writes `<domain>-concept-map/concepts/<id>.json` in exact 15-key schema order with `in_scope: true`, `foundational` (`true` iff `prerequisites` is `[]`), `status: "skeleton"`, and `lesson: ""`, enforces Composition Closure (`composed_of` merged into `prerequisites`), syncs `<domain>-concept-map/terms.txt` sorted A–Z, and runs map validation. Keep direct out-of-scope base prerequisites (such as `addition` inside `linear-algebra`) listed in `prerequisites` on the relevant cards without adding separate rows for them during Mode A (Mode B creates them on demand).
 
 ### Mode A Verification
 
-Run `python3 <skill-dir>/scripts/cmap.py sync <domain>-concept-map` and `python3 <skill-dir>/scripts/cmap.py validate <domain>-concept-map`, and confirm every condition passes:
+Confirm `python3 <skill-dir>/scripts/cmap.py validate <domain>-concept-map` exits cleanly (`errors=0`):
 
 - Every file in `concepts/` is valid JSON with all 15 schema keys in exact order and matching types, and zero duplicate card `title`s within the map.
 - Every card has a concise disambiguating `description` (≤20 words), `in_scope: true`, `status: "skeleton"`, and `lesson: ""`.
@@ -87,7 +89,7 @@ Use this mode when asked to generate or fill out the full lesson for an existing
 
 ### Step 1: Load Card & Prior Map Context
 
-Run `python3 <skill-dir>/scripts/cmap.py context <domain>-concept-map <card-id>` to fetch the target card metadata, exact word budget, unmaterialized prerequisites, and compact neighbor descriptions without reading full multi-kilobyte neighbor `lesson` files. Read [references/lesson-pedagogy.md](references/lesson-pedagogy.md) for prose depth, heading progression, and widget rules. Use `python3 <skill-dir>/scripts/cmap.py queue <domain>-concept-map --target <card-id>` when planning multi-card prerequisite expansion.
+Run `python3 <skill-dir>/scripts/cmap.py context <domain>-concept-map <card-id>` to fetch the target card metadata, exact word budget, allowed content `##` section range, maximum visual title budget, unmaterialized prerequisites, and compact neighbor descriptions without reading full neighbor lessons. Read [references/lesson-pedagogy.md](references/lesson-pedagogy.md) (the single source of truth for teaching progression, title economy, domain adaptation, and widgets) and scan [references/exemplars/](references/exemplars/) on your first lesson turn to match layout rhythm. Use `python3 <skill-dir>/scripts/cmap.py queue <domain>-concept-map --target <card-id>` (or `--mode layout` when upgrading legacy lessons) to plan multi-card runs, and `cmap.py extract` when revising an existing lesson.
 
 ### Step 2: Populate Target Lesson & Recurse Backward
 
@@ -96,23 +98,20 @@ Maintain a `visited` set of card IDs to guarantee termination and prevent cycles
 For the current card:
 
 1. **Protect user edits:** If `status` is `"edited"`, do not overwrite `lesson` unless the user explicitly asks to regenerate it. If `status` is `"generated"`, skip regenerating `lesson` and continue inspecting its `prerequisites`.
-2. **Generate `lesson` (when `status` is `"skeleton"`):**
-   - Anchor strictly to `title`, `domain`, and `description` so the lesson never drifts into homonyms or unrelated domains.
-   - Calibrate body-prose length, section count, and widget budget to the card's `role`, `depth_tier`, and `foundational` flag using the matrix and progressive 4-section narrative-arc template in [references/lesson-pedagogy.md](references/lesson-pedagogy.md).
-   - Deliver every element requested in `lesson_tags` (`mental-model`, `worked-example`, `visual-diagram`, `math-formula`, `code-snippet`, `comparison`, `invariants`, and opt-in `interactive-quiz`).
-   - Write deep, textbook-grade GitHub-Flavored Markdown directly into `lesson` with **zero raw HTML/CSS/SVG/JS**:
-     - **Narrative heading flow & concept-specific headings:** Start directly with Section 1's `##` heading—never emit an unheaded intro repeating `description`, an H1 `#` heading, or a standalone 1-sentence stub under a `##` heading. Organize each lesson into **4 progressive `##` content sections** (3 on short `foundational`/`primer` `primitive` cards; up to 5 on `comprehensive` `operation`/`composite` cards, plus mandatory bottom `## References`). Author unique, concept-specific `##` headings for every content section—never stamp verbatim boilerplate labels (`## Motivation & Core Mental Model`, `## Structure, Parts & Formal Model`, `## Step-by-Step Mechanism & Worked Derivation`, `## Invariants, Failure Modes & Trade-Offs`) across cards. Write **2–4 full paragraphs (~70–130 words each, ~300–650 words/section)** per major section, integrate each section's opening claim into paragraph 1, use `###` subheadings only inside ≥350-word sections, and treat lists, tables, and widgets as supplements to prose.
-     - **Independent scope (theory vs. coding-framework maps):** Write each card independently and self-contained with minimal or optional cross-references to user-specific project requirements. On theory maps, teach the general, domain-canonical concept completely first and isolate any user-project specifics into an optional subsection or `> [!SOURCE]` / `> [!NOTE]` callout. On coding-framework or library maps (such as `dear-imgui` or `tensorflow-1`), teach the framework's own API, execution lifecycle, idioms, and runnable code examples directly.
-     - **Second-half depth rigor:** Never trail off into vague bullet summaries or bare tables. Include concrete by-hand derivations inside `> [!WALKTHROUGH] <Title>` callouts showing exact inputs, explicit intermediate values, and at least one concrete failure or near-miss trace in Section 4 proving an invariant violation with exact numbers/states, plus prose-first trade-offs. Include `> [!SOLUTION]` hand-checks or `quiz` widgets **only** when `"interactive-quiz"` is in `lesson_tags` (or explicitly requested).
-     - Use GFM alert callouts (`> [!WALKTHROUGH]`, `> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`, `> [!SOURCE]`, and opt-in `> [!SOLUTION]`) with descriptive header titles. Never indent walkthrough prose by 4 spaces.
-     - Use inline LaTeX `$...$` and display LaTeX `$$...$$` for math.
-     - Embed declarative visual or interactive blocks on their own line via `::widget[<id>]` backed by an optional 16th JSON key `"widgets": { "<id>": { ... } }` (following `lesson_contract.widget_types` in [references/schema.json](references/schema.json) and Section 5 of [references/lesson-pedagogy.md](references/lesson-pedagogy.md)):
-       - `diagram`: static topology/layout (`3–8` nodes, `2–4` word titles, `≤2` accent tones) or inline ```` ```mermaid ```` flowchart blocks. Skip for atomic primitives.
-       - `stepper`: `4–7` steps (`mode: "cells"`, `"trace"`, or `"graph"`) with short descriptive milestone `label`s (never generic `"Step 2"`), 1–2 sentence causal delta `note`s referencing exact values, and `1–2` focal highlights per step.
-       - `quiz` (opt-in only — emit **only** when `"interactive-quiz"` is in `lesson_tags` or explicitly requested): `2` questions (`primer`/low-interactivity) or `3–4` questions (`working`/`comprehensive` `operation`/`composite`), with 4 options within `±25%` word length, misconception-based distractors, per-option `explain`, and varied `answer` indices.
-     - **On-paper concrete grounding & `[[wikilinks]]`:** Reference prerequisite, component, and related cards inline using `[[concept-id]]` or `[[concept-id|Label]]` for deeper background rather than digressing into full prerequisite tutorials, **but** never force the reader to infer prerequisite objects abstractly or click away mid-explanation. Explicitly put every prerequisite object, slice, index, or API handle on paper with concrete values and plain labels before operating on it (for example, show an actual $2\times 2$ matrix and point out its horizontal rows and vertical columns by exact numbers before multiplying).
-     - **Bottom References (`## References` — Mandatory):** End every lesson with a `## References` section listing researched, verified primary sources with full URLs displayed visibly (never hidden behind masked anchor text). Link inline body citations to `#references` instead of opening external URLs mid-sentence. When a stable URL cannot be verified, provide neutral **keywords to look up** without naming any search engine.
-   - Write the updated lesson/widgets safely using `python3 <skill-dir>/scripts/cmap.py write <domain>-concept-map <card-id> --lesson-file <md> [--widgets-file <json>]` (which sets `status: "generated"`, protects `status: "edited"`, enforces exact 15(+1)-key order, and validates immediately).
+2. **Generate `lesson` (when `status` is `"skeleton"`, or explicitly upgrading):**
+   - **Pre-flight targets:** Anchor strictly to `title`, `domain`, and `description`, define 1–3 internal checkable **can-do targets**, and pitch out-of-scope prerequisites to the parent map's abstraction layer ([references/lesson-pedagogy.md](references/lesson-pedagogy.md) §1).
+   - **Progressive 4-stage teaching arc (*Orient → Work → Generalize → Transfer*):** Follow [references/lesson-pedagogy.md](references/lesson-pedagogy.md) §2 (and its Domain Adapter table) so context settles before problem-solving:
+     1. *Orient:* Plain meaning in concrete context + prerequisite objects shown concretely on paper with real values before formal symbols (`[[concept-id]]` wikilinks provide optional deeper background, never mandatory mid-sentence jumps).
+     2. *Work:* One concrete problem traced in flowing prose through **2–3 realistic roadblocks**, flagging why each roadblock happens and repairing it immediately with exact intermediate values.
+     3. *Generalize:* General rules, `$...$` / `$$...$$` notation, or runnable framework API contracts (direct framework idioms/code on coding-framework maps; domain-canonical theory first on conceptual maps) + a concrete contrasting boundary/failure case.
+     4. *Transfer:* Two varied fresh contexts (near + far) exercising the can-do targets + one look-alike non-case pointing to `[[related]]`.
+   - **Title economy & zero-HTML GFM layout ([references/lesson-pedagogy.md](references/lesson-pedagogy.md) §3–§5):**
+     - Emit zero raw HTML/CSS/SVG/JS; start directly with Section 1's `##` heading.
+     - Scale content `##` count (`2–5`) to body word count per `cmap.py context` (`≥ 220` words and `≥ 2` full prose paragraphs per section; compress stages cleanly on 2- or 3-section short cards).
+     - Keep every heading `≤ 8` words with one idea—no `: ` or ` — ` stacked double titles, no bare card-title echo, `< 60%` stem overlap across titles, no standalone bold-only pseudo-headings, and `≤ 5` visual titles (`##`, `###`, callouts, titled widgets) per 1,000 words (floor `3`).
+     - Keep callouts optional and sparse (`0–2`, max `3` on comprehensive composites/operations, `≥ 40` words each). Deliver every requested `lesson_tags` element (`diagram`, `stepper`, and strictly opt-in `quiz` / `> [!SOLUTION]` via `::widget[<id>]` + `"widgets"`).
+     - End with mandatory `## References` showing verified primary sources with full visible URLs (or neutral **keywords to look up** without naming any search engine) and inline `#references` anchors.
+   - **Lint & write safely:** Optionally pre-check via `python3 <skill-dir>/scripts/cmap.py lint <domain>-concept-map --card <card-id> --lesson-file <md> [--widgets-file <json>] --strict`, then write via `python3 <skill-dir>/scripts/cmap.py write <domain>-concept-map <card-id> --lesson-file <md> [--widgets-file <json>] --strict` (`write` validates before touching disk, sets `status: "generated"` only on pass, protects `status: "edited"`, and preserves exact 15(+1)-key order). Inspect layout with `cmap.py outline <domain>-concept-map <card-id>`.
 3. **Create missing prerequisite cards & recurse:**
    - For each `prereq_id` in `prerequisites`:
      - If `concepts/<prereq_id>.json` does not exist, scaffold it cleanly via `python3 <skill-dir>/scripts/cmap.py scaffold <domain>-concept-map <prereq_id> --out-of-scope ...` in the **same flat `concepts/` directory** with `in_scope: false`, `status: "skeleton"`, its natural kebab-case `domain`, a concise disambiguating `description` (≤20 words), `role`, `depth_tier`, `tags`, `lesson_tags` (inheriting `"interactive-quiz"` iff the current card/map uses it), its own direct `prerequisites`, `composed_of`, `related`, `foundational` (`true` iff `prerequisites` is `[]`), and `lesson: ""`.
@@ -121,7 +120,7 @@ For the current card:
 ### Step 3: Sync Index & Verify
 
 1. Run `python3 <skill-dir>/scripts/cmap.py sync <domain>-concept-map` to keep `terms.txt` (and `syntheses.txt` if present) sorted A–Z and every card in exact 15(+1)-key order.
-2. Run `python3 <skill-dir>/scripts/cmap.py validate <domain>-concept-map --strict` (or `--card <id>` for single-card updates) and resolve all errors and warnings before finishing: schema keys, enums, `::widget[<id>]` sync, opt-in quiz compliance, banned boilerplate `##` headings, word budgets, required callouts (`> [!WALKTHROUGH]`, `> [!WARNING]`), paragraph density, and mandatory `## References`.
+2. Run `python3 <skill-dir>/scripts/cmap.py validate <domain>-concept-map --strict` (or `--card <id>` for single-card updates) and resolve all errors and warnings before finishing: schema keys, enums, `::widget[<id>]` sync, opt-in quiz compliance, banned boilerplate headings, title density/length/overlap limits, section word & paragraph floors, word budgets, and mandatory `## References`.
 
 Reply with a concise completion summary: cards populated, new `in_scope: false` prerequisite cards created, foundational stop-cards reached, and a link to `terms.txt`.
 

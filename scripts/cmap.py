@@ -1,28 +1,45 @@
 #!/usr/bin/env python3
-"""cmap.py - Zero-dependency CLI for concept-map authoring, validation, and token-efficient workflows.
+"""cmap.py — Bundled zero-dependency CLI for the `concept-map` skill.
 
-Designed to live inside the concept-map skill folder (`scripts/cmap.py`) so it installs
-and travels with the skill via `npx skills add` or `git clone`.
+Commands:
+  validate        Validate schema, graph invariants, title economy, and pedagogy rules.
+  lint            Pre-flight validate & title-economy lint a candidate lesson before writing.
+  outline         Inspect the title tree and per-section word counts of a card or map.
+  sync            Canonicalize JSON key order and deterministically regenerate terms.txt / syntheses.txt.
+  context         Emit a compact, token-efficient context pack for Mode B lesson generation.
+  queue           Compute topological generation queue, layout-upgrade queue, or missing prerequisites.
+  scaffold        Deterministically create a schema-valid skeleton card (regular or synthesis).
+  scaffold-batch  Create or update many skeleton cards at once from compact TSV or JSONL/JSON.
+  extract         Export a card's Markdown lesson (and optional widgets JSON) for editing.
+  write           Validate first, then safely inject Markdown lesson (and optional widgets) into a card.
 """
 
 from __future__ import annotations
 
 import argparse
+from collections import Counter, defaultdict, deque
 import json
+import math
+from pathlib import Path
 import re
 import sys
-from collections import Counter, defaultdict, deque
-from pathlib import Path
 from typing import Any
 
 SKILL_ROOT = Path(__file__).resolve().parent.parent
 SCHEMA_PATH = SKILL_ROOT / "references" / "schema.json"
 
 KEBAB_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$", re.M)
 H2_RE = re.compile(r"^##\s+(.+)$", re.M)
+H3_RE = re.compile(r"^###\s+(.+)$", re.M)
+DEEP_HEADING_RE = re.compile(r"^#{4,}\s+(.+)$", re.M)
 WIDGET_MARKER_RE = re.compile(r"::widget\[([a-zA-Z0-9_-]+)\]")
 WIKILINK_RE = re.compile(r"\[\[([a-z0-9-]+)(?:\|[^\]]+)?\]\]")
-FENCE_RE = re.compile(r"```.*?```", re.S)
+FENCE_RE = re.compile(r"^([`~]{3,})[^\n]*\n.*?\n\1[ \t]*$", re.M | re.S)
+CALLOUT_START_RE = re.compile(r"^>\s*\[!([A-Z]+)\][ \t]*(.*)$")
+BOLD_LINE_RE = re.compile(r"^\*\*([^*\n]{2,90})\*\*:?[ \t]*$")
+STACKED_TITLE_RE = re.compile(r"(?::\s+|\s+—\s+|\s+--\s+)")
+TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 BANNED_BOILERPLATE_HEADINGS = {
     "motivation & core mental model",
@@ -37,11 +54,80 @@ BANNED_BOILERPLATE_HEADINGS = {
     "details",
     "introduction",
     "summary",
+    "orient",
+    "orientation",
+    "work",
+    "worked example",
+    "generalize",
+    "generalization",
+    "transfer",
+    "application",
 }
 
 EXEMPT_SHARED_HEADINGS = {
     "references",
     "check your understanding",
+}
+
+TITLE_STOPWORDS = {
+    "a",
+    "an",
+    "the",
+    "of",
+    "in",
+    "on",
+    "at",
+    "to",
+    "for",
+    "by",
+    "with",
+    "from",
+    "into",
+    "across",
+    "over",
+    "under",
+    "between",
+    "through",
+    "about",
+    "after",
+    "before",
+    "during",
+    "without",
+    "within",
+    "and",
+    "or",
+    "vs",
+    "versus",
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "being",
+    "been",
+    "as",
+    "it",
+    "its",
+    "this",
+    "that",
+    "these",
+    "those",
+    "what",
+    "how",
+    "why",
+    "when",
+    "where",
+    "which",
+    "who",
+    "you",
+    "your",
+    "we",
+    "our",
+    "can",
+    "let",
+    "lets",
+    "do",
+    "does",
 }
 
 
@@ -51,8 +137,71 @@ def load_schema() -> dict[str, Any]:
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
+def layout_limits_from(schema: dict[str, Any]) -> dict[str, Any]:
+    raw = schema.get("lesson_contract", {}).get("layout_limits", {})
+    return {
+        "min_content_sections": int(raw.get("min_content_sections", 2)),
+        "max_content_sections": int(raw.get("max_content_sections", 5)),
+        "words_per_section_floor_divisor": int(
+            raw.get("words_per_section_floor_divisor", 750)
+        ),
+        "words_per_section_ceil_divisor": int(
+            raw.get("words_per_section_ceil_divisor", 250)
+        ),
+        "min_section_words": int(raw.get("min_section_words", 220)),
+        "min_section_words_short_foundational": int(
+            raw.get("min_section_words_short_foundational", 200)
+        ),
+        "min_prose_paragraphs_per_section": int(
+            raw.get("min_prose_paragraphs_per_section", 2)
+        ),
+        "max_heading_words": int(raw.get("max_heading_words", 8)),
+        "max_titles_per_1000_words": float(raw.get("max_titles_per_1000_words", 5.0)),
+        "min_title_allowance": int(raw.get("min_title_allowance", 3)),
+        "max_title_stem_jaccard": float(raw.get("max_title_stem_jaccard", 0.6)),
+        "max_callouts_default": int(raw.get("max_callouts_default", 2)),
+        "max_callouts_comprehensive": int(raw.get("max_callouts_comprehensive", 3)),
+        "min_callout_words": int(raw.get("min_callout_words", 40)),
+        "min_section_words_for_h3": int(raw.get("min_section_words_for_h3", 550)),
+        "min_h3_words": int(raw.get("min_h3_words", 150)),
+        "word_budget_upper_multiplier": float(
+            raw.get("word_budget_upper_multiplier", 1.35)
+        ),
+    }
+
+
 def normalize_heading(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip()).lower()
+
+
+def strip_code_fences(text: str) -> str:
+    return FENCE_RE.sub("\n[CODE_BLOCK]\n", text)
+
+
+def stem_token(tok: str) -> str:
+    for suffix in ("ing", "tion", "sion", "ment", "ness", "ed", "es", "s"):
+        if tok.endswith(suffix) and len(tok) - len(suffix) >= 4:
+            return tok[: -len(suffix)]
+    return tok
+
+
+def content_stems(text: str) -> set[str]:
+    cleaned = text.lower().replace("'s", " ").replace("’s", " ")
+    tokens = TOKEN_RE.findall(cleaned)
+    return {stem_token(t) for t in tokens if t not in TITLE_STOPWORDS and len(t) > 1}
+
+
+def concept_normalized_stems(text: str, card_title_stems: set[str]) -> set[str]:
+    raw = content_stems(text)
+    if not card_title_stems:
+        return raw
+    out: set[str] = set()
+    for st in raw:
+        if st in card_title_stems:
+            out.add("<CONCEPT>")
+        else:
+            out.add(st)
+    return out
 
 
 def ordered_card(data: dict[str, Any], field_order: list[str]) -> dict[str, Any]:
@@ -88,14 +237,49 @@ def word_budget_for(
     return lo, hi
 
 
+def allowed_section_bounds(words: int, limits: dict[str, Any]) -> tuple[int, int]:
+    lo_cap = limits["min_content_sections"]
+    hi_cap = limits["max_content_sections"]
+    if words <= 0:
+        return lo_cap, hi_cap
+    min_sec = max(
+        lo_cap,
+        min(hi_cap, math.ceil(words / limits["words_per_section_floor_divisor"])),
+    )
+    max_sec = max(
+        lo_cap, min(hi_cap, words // limits["words_per_section_ceil_divisor"])
+    )
+    if min_sec > max_sec:
+        min_sec = max_sec
+    return min_sec, max_sec
+
+
+def max_visual_titles_for(words: int, limits: dict[str, Any]) -> int:
+    scaled = int(words * limits["max_titles_per_1000_words"] / 1000.0 + 0.5)
+    return max(limits["min_title_allowance"], scaled)
+
+
 def lesson_body(lesson: str) -> str:
     parts = re.split(r"^##\s+References\b", lesson, maxsplit=1, flags=re.M | re.I)
     return parts[0]
 
 
+def section_word_count(section_text: str) -> int:
+    lines: list[str] = []
+    for ln in section_text.splitlines():
+        stripped = ln.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("::widget["):
+            continue
+        if re.match(r"^\|[\s:-]+\|$", stripped):
+            continue
+        lines.append(stripped)
+    return len(" ".join(lines).split())
+
+
 def count_prose_paragraphs(section_text: str) -> int:
-    # Strip fenced code blocks before splitting paragraphs
-    cleaned = FENCE_RE.sub("", section_text)
+    cleaned = strip_code_fences(section_text)
     blocks = re.split(r"\n\s*\n", cleaned.strip())
     count = 0
     for block in blocks:
@@ -104,12 +288,14 @@ def count_prose_paragraphs(section_text: str) -> int:
             continue
         first = lines[0]
         if (
-            first.startswith("#")
+            first == "[CODE_BLOCK]"
+            or first.startswith("#")
             or first.startswith(">")
             or first.startswith("::widget[")
             or first.startswith("|")
             or first.startswith("$$")
             or first.startswith("---")
+            or BOLD_LINE_RE.match(first)
             or re.match(r"^[-*+]\s+", first)
             or re.match(r"^\d+\.\s+", first)
         ):
@@ -117,6 +303,310 @@ def count_prose_paragraphs(section_text: str) -> int:
         if len(" ".join(lines).split()) >= 15:
             count += 1
     return count
+
+
+def parse_callouts(uncode_text: str) -> list[dict[str, Any]]:
+    callouts: list[dict[str, Any]] = []
+    lines = uncode_text.splitlines()
+    i = 0
+    while i < len(lines):
+        m = CALLOUT_START_RE.match(lines[i].strip())
+        if not m:
+            i += 1
+            continue
+        ctype = m.group(1).upper()
+        ctitle = m.group(2).strip()
+        body_lines: list[str] = []
+        if ctitle:
+            body_lines.append(ctitle)
+        i += 1
+        while i < len(lines) and lines[i].lstrip().startswith(">"):
+            inner = re.sub(r"^>\s?", "", lines[i].lstrip())
+            if CALLOUT_START_RE.match(lines[i].strip()):
+                break
+            body_lines.append(inner)
+            i += 1
+        words = len(" ".join(body_lines).split())
+        callouts.append({"type": ctype, "title": ctitle, "words": words})
+    return callouts
+
+
+def find_bold_pseudo_headings(uncode_text: str) -> list[str]:
+    found: list[str] = []
+    blocks = re.split(r"\n\s*\n", uncode_text.strip())
+    for block in blocks:
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if len(lines) == 1:
+            m = BOLD_LINE_RE.match(lines[0])
+            if m:
+                found.append(m.group(1).strip())
+    return found
+
+
+def inspect_lesson_layout(
+    card: dict[str, Any],
+    lesson: str,
+    widgets: dict[str, Any] | None,
+    rel_path: str,
+    schema: dict[str, Any],
+) -> dict[str, Any]:
+    limits = layout_limits_from(schema)
+    errors: list[str] = []
+    warnings: list[str] = []
+    content_headings: list[tuple[str, str]] = []
+
+    stripped_lesson = lesson.lstrip()
+    first_line = stripped_lesson.splitlines()[0] if stripped_lesson else ""
+    if first_line.startswith("# "):
+        errors.append(
+            f"{rel_path}: lesson starts with H1 ('# '); must start at Section 1 '## ' heading"
+        )
+    elif not first_line.startswith("## "):
+        warnings.append(
+            f"{rel_path}: lesson has unheaded text before Section 1 '## ' heading"
+        )
+
+    uncode_full = strip_code_fences(lesson)
+    all_h2s = [m.group(1).strip() for m in H2_RE.finditer(uncode_full)]
+    has_refs = any(normalize_heading(h) == "references" for h in all_h2s)
+    if not has_refs:
+        errors.append(f"{rel_path}: missing mandatory bottom '## References' section")
+
+    body = lesson_body(lesson)
+    uncode_body = strip_code_fences(body)
+    body_words = len(body.split())
+    budget = word_budget_for(card, schema)
+
+    if budget:
+        if body_words < budget[0]:
+            warnings.append(
+                f"{rel_path}: body prose under budget ({body_words} words < {budget[0]} floor for {card.get('role')}/{card.get('depth_tier')})"
+            )
+        upper_cap = int(budget[1] * limits["word_budget_upper_multiplier"])
+        if body_words > upper_cap:
+            warnings.append(
+                f"{rel_path}: body prose exceeds soft ceiling ({body_words} words > {upper_cap} max for {card.get('role')}/{card.get('depth_tier')})"
+            )
+
+    body_h2_matches = list(H2_RE.finditer(uncode_body))
+    content_h2_titles: list[str] = []
+    sections_report: list[dict[str, Any]] = []
+
+    raw_body_h2_matches = list(H2_RE.finditer(body))
+    use_raw_slices = len(raw_body_h2_matches) == len(body_h2_matches)
+
+    min_sec_words = (
+        limits["min_section_words_short_foundational"]
+        if (card.get("foundational") and budget and budget[0] < 600)
+        else limits["min_section_words"]
+    )
+
+    for idx, m in enumerate(body_h2_matches):
+        h_title = m.group(1).strip()
+        nh = normalize_heading(h_title)
+        if nh in BANNED_BOILERPLATE_HEADINGS:
+            errors.append(f"{rel_path}: banned boilerplate H2 heading '## {h_title}'")
+
+        u_start = m.end()
+        u_end = (
+            body_h2_matches[idx + 1].start()
+            if idx + 1 < len(body_h2_matches)
+            else len(uncode_body)
+        )
+        uncode_sec = uncode_body[u_start:u_end]
+
+        if use_raw_slices:
+            r_start = raw_body_h2_matches[idx].end()
+            r_end = (
+                raw_body_h2_matches[idx + 1].start()
+                if idx + 1 < len(raw_body_h2_matches)
+                else len(body)
+            )
+            raw_sec = body[r_start:r_end]
+        else:
+            raw_sec = uncode_sec
+
+        sec_words = section_word_count(raw_sec)
+        pcount = count_prose_paragraphs(raw_sec)
+        sub_h3s = list(H3_RE.finditer(uncode_sec))
+        h3_reports: list[dict[str, Any]] = []
+
+        for s_idx, sm in enumerate(sub_h3s):
+            sh_title = sm.group(1).strip()
+            s_start = sm.end()
+            s_end = (
+                sub_h3s[s_idx + 1].start()
+                if s_idx + 1 < len(sub_h3s)
+                else len(uncode_sec)
+            )
+            sh_words = section_word_count(uncode_sec[s_start:s_end])
+            h3_reports.append({"title": sh_title, "words": sh_words})
+
+        sections_report.append(
+            {
+                "title": h_title,
+                "exempt": nh in EXEMPT_SHARED_HEADINGS,
+                "words": sec_words,
+                "paragraphs": pcount,
+                "h3s": h3_reports,
+            }
+        )
+
+        if nh in EXEMPT_SHARED_HEADINGS:
+            continue
+
+        content_headings.append((nh, h_title))
+        content_h2_titles.append(h_title)
+
+        if pcount < limits["min_prose_paragraphs_per_section"]:
+            warnings.append(
+                f"{rel_path}: section '## {h_title}' has only {pcount} full prose paragraph(s) (target >= {limits['min_prose_paragraphs_per_section']})"
+            )
+        if sec_words < min_sec_words:
+            warnings.append(
+                f"{rel_path}: section '## {h_title}' is too thin ({sec_words} words < {min_sec_words} minimum)"
+            )
+        if sub_h3s and sec_words < limits["min_section_words_for_h3"]:
+            warnings.append(
+                f"{rel_path}: section '## {h_title}' uses ### subheadings inside a <{limits['min_section_words_for_h3']}-word section ({sec_words} words)"
+            )
+        for hr in h3_reports:
+            if hr["words"] < limits["min_h3_words"]:
+                warnings.append(
+                    f"{rel_path}: subheading '### {hr['title']}' is too thin ({hr['words']} words < {limits['min_h3_words']} minimum)"
+                )
+
+    min_sec, max_sec = allowed_section_bounds(body_words, limits)
+    if len(content_h2_titles) < min_sec or len(content_h2_titles) > max_sec:
+        warnings.append(
+            f"{rel_path}: content ## section count ({len(content_h2_titles)}) outside length-calibrated range [{min_sec}..{max_sec}] for {body_words} body words"
+        )
+
+    for dm in DEEP_HEADING_RE.finditer(uncode_body):
+        warnings.append(
+            f"{rel_path}: deep heading '{dm.group(0).strip()}' disallowed (max heading depth is ###)"
+        )
+
+    all_h3_titles = [m.group(1).strip() for m in H3_RE.finditer(uncode_body)]
+    for h_kind, h_title in [("##", t) for t in content_h2_titles] + [
+        ("###", t) for t in all_h3_titles
+    ]:
+        h_words = len(h_title.split())
+        if h_words > limits["max_heading_words"]:
+            warnings.append(
+                f"{rel_path}: heading '{h_kind} {h_title}' exceeds {limits['max_heading_words']} words ({h_words} words)"
+            )
+        if STACKED_TITLE_RE.search(h_title):
+            warnings.append(
+                f"{rel_path}: heading '{h_kind} {h_title}' stacks two titles with ': ' or ' — '; state one single idea"
+            )
+
+    callouts = parse_callouts(uncode_body)
+    non_solution_callouts = [c for c in callouts if c["type"] != "SOLUTION"]
+    max_callouts = (
+        limits["max_callouts_comprehensive"]
+        if (
+            card.get("depth_tier") == "comprehensive"
+            and card.get("role") in ("operation", "composite")
+        )
+        else limits["max_callouts_default"]
+    )
+    if len(non_solution_callouts) > max_callouts:
+        warnings.append(
+            f"{rel_path}: too many callout boxes ({len(non_solution_callouts)} > {max_callouts} limit); prefer flowing prose"
+        )
+    for c in non_solution_callouts:
+        if c["words"] < limits["min_callout_words"]:
+            warnings.append(
+                f"{rel_path}: callout [!"
+                f"{c['type']}] is too brief ({c['words']} words < {limits['min_callout_words']} minimum); fold short remarks into prose"
+            )
+
+    bold_pseudo = find_bold_pseudo_headings(uncode_body)
+    for bp in bold_pseudo:
+        warnings.append(
+            f"{rel_path}: standalone bold line '**{bp}**' acts as a pseudo-heading; integrate into paragraph prose"
+        )
+
+    widget_dict = widgets if isinstance(widgets, dict) else {}
+    titled_widgets: list[tuple[str, str]] = []
+    for wid, wspec in widget_dict.items():
+        if isinstance(wspec, dict):
+            wt = (wspec.get("title") or "").strip()
+            if wt:
+                titled_widgets.append((wid, wt))
+
+    non_ref_h2_count = sum(1 for h in all_h2s if normalize_heading(h) != "references")
+    visual_titles = (
+        non_ref_h2_count
+        + len(all_h3_titles)
+        + len(callouts)
+        + len(bold_pseudo)
+        + len(titled_widgets)
+    )
+    max_titles = max_visual_titles_for(body_words, limits)
+    if visual_titles > max_titles:
+        warnings.append(
+            f"{rel_path}: visual title count ({visual_titles}: h2={non_ref_h2_count}, h3={len(all_h3_titles)}, callouts={len(callouts)}, widgets={len(titled_widgets)}, bold={len(bold_pseudo)}) exceeds budget ({max_titles} max for {body_words} words)"
+        )
+
+    # Card-title echo and pairwise title overlap checks
+    card_title = (card.get("title") or "").strip()
+    card_stems = content_stems(card_title)
+    titled_items: list[tuple[str, str]] = []
+    for t in content_h2_titles:
+        titled_items.append(("##", t))
+    for t in all_h3_titles:
+        titled_items.append(("###", t))
+    for c in callouts:
+        if c["title"]:
+            titled_items.append((f"[!{c['type']}]", c["title"]))
+    for wid, wt in titled_widgets:
+        titled_items.append((f"widget:{wid}", wt))
+
+    norm_sets: list[tuple[str, str, set[str]]] = []
+    for kind, text in titled_items:
+        nstems = concept_normalized_stems(text, card_stems)
+        extra = nstems - {"<CONCEPT>"}
+        if card_stems and not extra:
+            warnings.append(
+                f"{rel_path}: {kind} title {text!r} merely echoes card title {card_title!r} without adding a distinct subgoal"
+            )
+        norm_sets.append((kind, text, nstems))
+
+    jaccard_cap = limits["max_title_stem_jaccard"]
+    for i in range(len(norm_sets)):
+        k1, t1, s1 = norm_sets[i]
+        if not s1:
+            continue
+        for j in range(i + 1, len(norm_sets)):
+            k2, t2, s2 = norm_sets[j]
+            if not s2:
+                continue
+            union = s1 | s2
+            if not union:
+                continue
+            sim = len(s1 & s2) / len(union)
+            if sim >= jaccard_cap:
+                warnings.append(
+                    f"{rel_path}: repeated/overlapping titles ({int(sim * 100)}% stem overlap >= {int(jaccard_cap * 100)}%): {k1} {t1!r} vs {k2} {t2!r}"
+                )
+
+    return {
+        "errors": errors,
+        "warnings": warnings,
+        "content_headings": content_headings,
+        "body_words": body_words,
+        "budget": budget,
+        "allowed_sections": (min_sec, max_sec),
+        "content_h2_count": len(content_h2_titles),
+        "visual_titles": visual_titles,
+        "max_visual_titles": max_titles,
+        "sections": sections_report,
+        "callouts": callouts,
+        "titled_widgets": titled_widgets,
+        "bold_pseudo": bold_pseudo,
+    }
 
 
 def load_map(
@@ -263,7 +753,6 @@ def validate_single_card(
                 f"{rel_path}: composed_of entries missing from prerequisites: {missing_comp}"
             )
 
-    # Synthesis isolation checks
     if is_synthesis:
         if isinstance(tags, list) and "synthesis" not in tags:
             errors.append(
@@ -314,32 +803,8 @@ def validate_single_card(
         if not lesson.strip():
             errors.append(f"{rel_path}: {status} card must have non-empty lesson")
         else:
-            first_line = lesson.lstrip().splitlines()[0]
-            if first_line.startswith("# "):
-                errors.append(
-                    f"{rel_path}: lesson starts with H1 ('# '); must start at Section 1 '## ' heading"
-                )
-            elif not first_line.startswith("## "):
-                warnings.append(
-                    f"{rel_path}: lesson has unheaded text before Section 1 '## ' heading"
-                )
-
-            h2s = [m.group(1).strip() for m in H2_RE.finditer(lesson)]
-            has_refs = any(normalize_heading(h) == "references" for h in h2s)
-            if not has_refs:
-                errors.append(
-                    f"{rel_path}: missing mandatory bottom '## References' section"
-                )
-
-            for h in h2s:
-                nh = normalize_heading(h)
-                if nh in BANNED_BOILERPLATE_HEADINGS:
-                    errors.append(f"{rel_path}: banned boilerplate H2 heading '## {h}'")
-                if nh not in EXEMPT_SHARED_HEADINGS:
-                    content_headings.append((nh, h))
-
-            # Widget sync & opt-in quiz check
-            markers = WIDGET_MARKER_RE.findall(lesson)
+            uncode_full = strip_code_fences(lesson)
+            markers = WIDGET_MARKER_RE.findall(uncode_full)
             widget_dict = widgets if isinstance(widgets, dict) else {}
             if widgets is not None and not isinstance(widgets, dict):
                 errors.append(f"{rel_path}: widgets must be a JSON object")
@@ -360,7 +825,7 @@ def validate_single_card(
                         )
 
             if (
-                "> [!SOLUTION]" in lesson
+                "> [!SOLUTION]" in uncode_full
                 and isinstance(ltags, list)
                 and "interactive-quiz" not in ltags
             ):
@@ -368,53 +833,20 @@ def validate_single_card(
                     f"{rel_path}: > [!SOLUTION] emitted without 'interactive-quiz' in lesson_tags"
                 )
 
-            # Pedagogy checks (warnings unless --strict)
-            body = lesson_body(lesson)
-            words = len(body.split())
-            budget = word_budget_for(card, schema)
-            if budget and words < budget[0]:
-                warnings.append(
-                    f"{rel_path}: body prose under budget ({words} words < {budget[0]} floor for {card.get('role')}/{card.get('depth_tier')})"
-                )
+            layout_info = inspect_lesson_layout(
+                card, lesson, widget_dict, rel_path, schema
+            )
+            errors.extend(layout_info["errors"])
+            warnings.extend(layout_info["warnings"])
+            content_headings.extend(layout_info["content_headings"])
 
-            if "> [!WALKTHROUGH]" not in body:
-                warnings.append(
-                    f"{rel_path}: missing > [!WALKTHROUGH] worked derivation"
-                )
-            if (
-                card.get("role") in ("operation", "constraint", "property", "composite")
-                and "> [!WARNING]" not in body
-            ):
-                warnings.append(
-                    f"{rel_path}: missing > [!WARNING] concrete failure/near-miss trace"
-                )
-
-            # Check per-section paragraph density
-            sec_splits = list(H2_RE.finditer(body))
-            for idx, m in enumerate(sec_splits):
-                sec_title = m.group(1).strip()
-                if normalize_heading(sec_title) in EXEMPT_SHARED_HEADINGS:
-                    continue
-                start = m.end()
-                end = (
-                    sec_splits[idx + 1].start()
-                    if idx + 1 < len(sec_splits)
-                    else len(body)
-                )
-                pcount = count_prose_paragraphs(body[start:end])
-                if pcount < 2:
-                    warnings.append(
-                        f"{rel_path}: section '## {sec_title}' has only {pcount} full prose paragraph(s) (target >= 2)"
-                    )
-
-            # Check wikilinks resolve to known card or declared prereq/related
             known = (
                 all_concept_ids
                 | all_synthesis_ids
                 | set(prereqs or [])
                 | set(related or [])
             )
-            for link in set(WIKILINK_RE.findall(lesson)):
+            for link in set(WIKILINK_RE.findall(uncode_full)):
                 if link not in known:
                     warnings.append(
                         f"{rel_path}: wikilink [[{link}]] does not match any card or declared prerequisite/related id"
@@ -432,7 +864,6 @@ def cmd_validate(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     all_concept_ids = set(concepts.keys())
     all_synthesis_ids = set(syntheses.keys())
 
-    # Index file sync checks (skip when validating a single --card)
     if not args.card:
         terms_path = map_dir / "terms.txt"
         if not terms_path.exists():
@@ -553,6 +984,284 @@ def cmd_validate(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     return 0 if not errors else 1
 
 
+def resolve_card_entry(
+    map_dir: Path,
+    card_id: str,
+    concepts: dict[str, tuple[Path, dict[str, Any]]],
+    syntheses: dict[str, tuple[Path, dict[str, Any]]],
+) -> tuple[Path, dict[str, Any], bool] | None:
+    if card_id in concepts:
+        p, d = concepts[card_id]
+        return p, d, False
+    if card_id in syntheses:
+        p, d = syntheses[card_id]
+        return p, d, True
+    return None
+
+
+def cmd_lint(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    map_dir = Path(args.map_dir).resolve()
+    concepts, syntheses, load_errors = load_map(map_dir)
+    if load_errors:
+        for e in load_errors:
+            print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+    resolved = resolve_card_entry(map_dir, args.card, concepts, syntheses)
+    if not resolved:
+        print(f"error: card '{args.card}' not found in {map_dir}", file=sys.stderr)
+        return 2
+    path, orig_card, is_synth = resolved
+    candidate = dict(orig_card)
+
+    if args.lesson_file:
+        candidate["lesson"] = Path(args.lesson_file).read_text(encoding="utf-8").strip()
+        if candidate.get("status") == "skeleton":
+            candidate["status"] = "generated"
+    elif args.stdin:
+        candidate["lesson"] = sys.stdin.read().strip()
+        if candidate.get("status") == "skeleton":
+            candidate["status"] = "generated"
+
+    if args.widgets_file:
+        wdata = json.loads(Path(args.widgets_file).read_text(encoding="utf-8"))
+        if wdata:
+            candidate["widgets"] = wdata
+        else:
+            candidate.pop("widgets", None)
+
+    candidate = ordered_card(candidate, schema["card_field_order"])
+    rel = str(path.relative_to(map_dir))
+
+    errors, warnings, _ = validate_single_card(
+        args.card,
+        candidate,
+        rel,
+        is_synth,
+        schema,
+        set(concepts.keys()),
+        set(syntheses.keys()),
+    )
+    info = (
+        inspect_lesson_layout(
+            candidate,
+            candidate.get("lesson", ""),
+            candidate.get("widgets")
+            if isinstance(candidate.get("widgets"), dict)
+            else {},
+            rel,
+            schema,
+        )
+        if candidate.get("lesson", "").strip()
+        else None
+    )
+
+    eff_errors = list(errors)
+    eff_warnings = list(warnings)
+    if args.strict:
+        eff_errors.extend(eff_warnings)
+        eff_warnings = []
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "card": args.card,
+                    "body_words": info["body_words"] if info else 0,
+                    "word_budget": (
+                        f"{info['budget'][0]}-{info['budget'][1]}"
+                        if info and info["budget"]
+                        else None
+                    ),
+                    "content_h2_count": info["content_h2_count"] if info else 0,
+                    "allowed_sections": info["allowed_sections"] if info else None,
+                    "visual_titles": info["visual_titles"] if info else 0,
+                    "max_visual_titles": info["max_visual_titles"] if info else 0,
+                    "sections": info["sections"] if info else [],
+                    "errors": eff_errors,
+                    "warnings": eff_warnings,
+                    "ok": len(eff_errors) == 0,
+                },
+                indent=2,
+            )
+        )
+    else:
+        b_str = (
+            f"{info['budget'][0]}-{info['budget'][1]}w"
+            if info and info["budget"]
+            else "n/a"
+        )
+        w_val = info["body_words"] if info else 0
+        s_cnt = info["content_h2_count"] if info else 0
+        s_rng = (
+            f"{info['allowed_sections'][0]}..{info['allowed_sections'][1]}"
+            if info
+            else "n/a"
+        )
+        vt = info["visual_titles"] if info else 0
+        vt_max = info["max_visual_titles"] if info else 0
+        print(
+            f"lint {args.card}: words={w_val} (budget {b_str}) | content_h2={s_cnt} (allowed {s_rng}) | "
+            f"visual_titles={vt}/{vt_max} | errors={len(eff_errors)} warnings={len(eff_warnings)}"
+        )
+        for e in eff_errors:
+            print(f"  ERROR: {e}")
+        for w in eff_warnings:
+            print(f"  WARN:  {w}")
+
+    return 0 if not eff_errors else 1
+
+
+def cmd_outline(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    map_dir = Path(args.map_dir).resolve()
+    concepts, syntheses, load_errors = load_map(map_dir)
+    if load_errors:
+        for e in load_errors:
+            print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+    if args.card_id:
+        resolved = resolve_card_entry(map_dir, args.card_id, concepts, syntheses)
+        if not resolved:
+            print(
+                f"error: card '{args.card_id}' not found in {map_dir}", file=sys.stderr
+            )
+            return 2
+        path, card, _ = resolved
+        lesson = card.get("lesson", "")
+        if not lesson.strip():
+            print(f"{args.card_id} [{card.get('status')}]: (empty lesson)")
+            return 0
+        rel = str(path.relative_to(map_dir))
+        wdict = card.get("widgets") if isinstance(card.get("widgets"), dict) else {}
+        info = inspect_lesson_layout(card, lesson, wdict, rel, schema)
+        if args.json:
+            print(json.dumps(info, indent=2))
+            return 0
+        b_str = f"{info['budget'][0]}-{info['budget'][1]}w" if info["budget"] else "n/a"
+        print(
+            f"{args.card_id} — {card.get('title')} [{card.get('role')}/{card.get('depth_tier')}, status={card.get('status')}]"
+        )
+        print(
+            f"  body_words={info['body_words']} (budget {b_str}) | content_h2={info['content_h2_count']} "
+            f"(allowed {info['allowed_sections'][0]}..{info['allowed_sections'][1]}) | "
+            f"visual_titles={info['visual_titles']}/{info['max_visual_titles']}"
+        )
+        for sec in info["sections"]:
+            tag = " [exempt]" if sec["exempt"] else ""
+            print(
+                f"  ## {sec['title']}{tag} — {sec['words']}w, {sec['paragraphs']} prose para(s)"
+            )
+            for h3 in sec["h3s"]:
+                print(f"    ### {h3['title']} — {h3['words']}w")
+        for c in info["callouts"]:
+            t_disp = f" {c['title']!r}" if c["title"] else ""
+            print(f"  > [!{c['type']}]{t_disp} — {c['words']}w")
+        for wid, wt in info["titled_widgets"]:
+            print(f"  ::widget[{wid}] title={wt!r}")
+        return 0
+
+    # Map-wide summary
+    all_entries: list[tuple[str, Path, dict[str, Any], bool]] = [
+        (k, p, d, False) for k, (p, d) in sorted(concepts.items())
+    ] + [(k, p, d, True) for k, (p, d) in sorted(syntheses.items())]
+
+    rows: list[dict[str, Any]] = []
+    for stem, path, card, is_synth in all_entries:
+        lesson = card.get("lesson", "")
+        if not lesson.strip():
+            continue
+        rel = str(path.relative_to(map_dir))
+        wdict = card.get("widgets") if isinstance(card.get("widgets"), dict) else {}
+        info = inspect_lesson_layout(card, lesson, wdict, rel, schema)
+        errs, warns, _ = validate_single_card(
+            stem,
+            card,
+            rel,
+            is_synth,
+            schema,
+            set(concepts.keys()),
+            set(syntheses.keys()),
+        )
+        non_exempt = [s["words"] for s in info["sections"] if not s["exempt"]]
+        min_sw = min(non_exempt) if non_exempt else 0
+        rows.append(
+            {
+                "id": stem,
+                "words": info["body_words"],
+                "budget": (
+                    f"{info['budget'][0]}-{info['budget'][1]}"
+                    if info["budget"]
+                    else "n/a"
+                ),
+                "content_h2": info["content_h2_count"],
+                "visual_titles": info["visual_titles"],
+                "max_visual_titles": info["max_visual_titles"],
+                "min_section_words": min_sw,
+                "errors": len(errs),
+                "warnings": len(warns),
+            }
+        )
+
+    if args.json:
+        print(
+            json.dumps(
+                {"map": str(map_dir), "populated": len(rows), "cards": rows}, indent=2
+            )
+        )
+        return 0
+
+    print(f"outline {map_dir.name}: populated={len(rows)}/{len(all_entries)}")
+    for r in rows[: args.limit]:
+        flag = (
+            "OK"
+            if (r["errors"] == 0 and r["warnings"] == 0)
+            else f"err={r['errors']},warn={r['warnings']}"
+        )
+        print(
+            f"  - {r['id']}: words={r['words']} ({r['budget']}) h2={r['content_h2']} "
+            f"titles={r['visual_titles']}/{r['max_visual_titles']} min_sec={r['min_section_words']}w [{flag}]"
+        )
+    if len(rows) > args.limit:
+        print(f"  ... ({len(rows) - args.limit} more; pass --limit to expand)")
+    return 0
+
+
+def cmd_extract(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    del schema
+    map_dir = Path(args.map_dir).resolve()
+    concepts, syntheses, load_errors = load_map(map_dir)
+    if load_errors:
+        for e in load_errors:
+            print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+    resolved = resolve_card_entry(map_dir, args.card_id, concepts, syntheses)
+    if not resolved:
+        print(f"error: card '{args.card_id}' not found in {map_dir}", file=sys.stderr)
+        return 2
+    _, card, _ = resolved
+    lesson = card.get("lesson", "")
+    out_text = lesson.rstrip() + ("\n" if lesson.strip() else "")
+
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(out_text, encoding="utf-8")
+        print(
+            f"extracted {args.card_id} lesson -> {out_path} ({len(lesson.split())} words)"
+        )
+    else:
+        sys.stdout.write(out_text)
+
+    if args.widgets_out and "widgets" in card and card["widgets"]:
+        w_path = Path(args.widgets_out)
+        w_path.parent.mkdir(parents=True, exist_ok=True)
+        w_path.write_text(dump_json(card["widgets"]), encoding="utf-8")
+        print(f"extracted {args.card_id} widgets -> {w_path}")
+    return 0
+
+
 def cmd_sync(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     map_dir = Path(args.map_dir).resolve()
     concepts, syntheses, errors = load_map(map_dir)
@@ -639,7 +1348,6 @@ def cmd_context(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     }
     all_cards.update({k: ("synthesis", v[1]) for k, v in syntheses.items()})
 
-    # BFS up to --depth hops for compact neighbor summaries (stripping lesson/widgets!)
     neighbors: dict[str, dict[str, Any]] = {}
     unmaterialized: set[str] = set()
     frontier = deque([(args.card_id, 0)])
@@ -666,15 +1374,31 @@ def cmd_context(args: argparse.Namespace, schema: dict[str, Any]) -> int:
                 if ref in cur.get("prerequisites", []):
                     unmaterialized.add(ref)
 
+    limits = layout_limits_from(schema)
     budget = word_budget_for(target, schema)
+    if budget:
+        lo_s, _ = allowed_section_bounds(budget[0], limits)
+        _, hi_s = allowed_section_bounds(budget[1], limits)
+        sec_hint = f"{lo_s}-{hi_s}" if lo_s != hi_s else f"{lo_s}"
+        vt_lo = max_visual_titles_for(budget[0], limits)
+        vt_hi = max_visual_titles_for(budget[1], limits)
+        vt_hint = f"{vt_lo}-{vt_hi}" if vt_lo != vt_hi else f"{vt_lo}"
+    else:
+        sec_hint = "2-5"
+        vt_hint = "3-12"
+
     payload = {
         "target": {
             **{k: target.get(k) for k in schema["card_field_order"] if k != "lesson"},
             "kind": target_kind,
-            "lesson_words": len(lesson_body(target.get("lesson", "")).split())
-            if target.get("lesson")
-            else 0,
+            "lesson_words": (
+                len(lesson_body(target.get("lesson", "")).split())
+                if target.get("lesson")
+                else 0
+            ),
             "word_budget": f"{budget[0]}-{budget[1]}" if budget else None,
+            "content_h2_range": sec_hint,
+            "max_visual_titles_range": vt_hint,
             "interactive_quiz": "interactive-quiz" in target.get("lesson_tags", []),
         },
         "neighbors": neighbors,
@@ -688,7 +1412,8 @@ def cmd_context(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         print(f"TARGET [{t['kind']}]: {t['id']} — {t['title']}")
         print(
             f"  domain={t['domain']} role={t['role']} tier={t['depth_tier']} "
-            f"status={t['status']} foundational={t['foundational']} budget={t['word_budget']}w quiz={t['interactive_quiz']}"
+            f"status={t['status']} foundational={t['foundational']} budget={t['word_budget']}w "
+            f"content_h2={t['content_h2_range']} max_titles={t['max_visual_titles_range']} quiz={t['interactive_quiz']}"
         )
         print(f"  description: {t['description']}")
         print(f"  tags: {', '.join(t['tags'])}")
@@ -696,6 +1421,9 @@ def cmd_context(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         print(f"  prerequisites: {', '.join(t['prerequisites']) or '(none)'}")
         print(f"  composed_of: {', '.join(t['composed_of']) or '(none)'}")
         print(f"  related: {', '.join(t['related']) or '(none)'}")
+        print(
+            "  arc: pre-flight 1-3 can-do targets -> Orient -> Work (2-3 flagged roadblocks in prose) -> Generalize (contrasting case) -> Transfer (2 fresh contexts + non-case) -> ## References"
+        )
         if payload["unmaterialized_prerequisites"]:
             print(
                 f"  unmaterialized_prereqs: {', '.join(payload['unmaterialized_prerequisites'])}"
@@ -719,20 +1447,21 @@ def topo_order(
                 indeg[n] += 1
                 dependents[p].append(n)
 
-    ready = sorted(n for n, deg in indeg.items() if deg == 0)
-    order: list[str] = []
-    while ready:
-        cur = ready.pop(0)
-        order.append(cur)
-        for dep in dependents[cur]:
+    ready = sorted([n for n, d in indeg.items() if d == 0])
+    q = deque(ready)
+    out: list[str] = []
+    while q:
+        cur = q.popleft()
+        out.append(cur)
+        for dep in sorted(dependents[cur]):
             indeg[dep] -= 1
             if indeg[dep] == 0:
-                ready.append(dep)
-                ready.sort()
-    # Append any cycle participants deterministically
-    remaining = sorted(nodes - set(order))
-    order.extend(remaining)
-    return order
+                q.append(dep)
+
+    if len(out) < len(nodes):
+        rem = sorted(nodes - set(out))
+        out.extend(rem)
+    return out
 
 
 def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
@@ -745,6 +1474,11 @@ def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
 
     cards: dict[str, dict[str, Any]] = {k: v[1] for k, v in concepts.items()}
     cards.update({k: v[1] for k, v in syntheses.items()})
+    paths: dict[str, Path] = {k: v[0] for k, v in concepts.items()}
+    paths.update({k: v[0] for k, v in syntheses.items()})
+
+    all_concept_ids = set(concepts.keys())
+    all_synthesis_ids = set(syntheses.keys())
 
     statuses = Counter(c.get("status") for c in cards.values())
     unmaterialized: Counter[str] = Counter()
@@ -773,6 +1507,7 @@ def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
 
     ordered = topo_order(cards, subset)
     selected: list[str] = []
+    layout_counts: dict[str, tuple[int, int]] = {}
     for cid in ordered:
         c = cards[cid]
         if args.mode == "skeleton" and c.get("status") == "skeleton":
@@ -782,6 +1517,20 @@ def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             w = len(lesson_body(c.get("lesson", "")).split())
             if b and w < b[0]:
                 selected.append(cid)
+        elif args.mode == "layout" and c.get("status") in ("generated", "edited"):
+            rel = str(paths[cid].relative_to(map_dir))
+            c_err, c_warn, _ = validate_single_card(
+                cid,
+                c,
+                rel,
+                cid in all_synthesis_ids,
+                schema,
+                all_concept_ids,
+                all_synthesis_ids,
+            )
+            if c_err or c_warn:
+                selected.append(cid)
+                layout_counts[cid] = (len(c_err), len(c_warn))
         elif args.mode == "all":
             selected.append(cid)
 
@@ -803,19 +1552,77 @@ def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         kind = "synthesis" if cid in syntheses else "concept"
         b = word_budget_for(c, schema)
         extra = ""
-        if c.get("status") == "generated":
+        if c.get("status") in ("generated", "edited"):
             w = len(lesson_body(c.get("lesson", "")).split())
             extra = f" words={w}/{b[0]}-{b[1]}" if b else f" words={w}"
+        if cid in layout_counts:
+            ec, wc = layout_counts[cid]
+            extra += f" err={ec} warn={wc}"
         print(f"  - {cid} [{kind}, {c.get('role')}, {c.get('status')}{extra}]")
     if len(selected) > args.limit:
         print(f"  ... ({len(selected) - args.limit} more)")
     return 0
 
 
-def parse_csv(val: str | None) -> list[str]:
+def parse_csv(val: str | list[str] | None) -> list[str]:
+    if val is None:
+        return []
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if str(x).strip()]
     if not val:
         return []
     return [x.strip() for x in val.split(",") if x.strip()]
+
+
+def build_skeleton_card_dict(
+    card_id: str,
+    title: str,
+    domain: str,
+    description: str,
+    role: str,
+    tier: str,
+    tags: list[str],
+    lesson_tags: list[str],
+    prereqs: list[str],
+    composed_of: list[str],
+    related: list[str],
+    out_of_scope: bool,
+    synthesis: bool,
+    interactive_quiz: bool,
+    schema: dict[str, Any],
+) -> dict[str, Any]:
+    merged_prereqs = list(prereqs)
+    for c in composed_of:
+        if c not in merged_prereqs:
+            merged_prereqs.append(c)
+    merged_tags = list(tags)
+    if synthesis and "synthesis" not in merged_tags:
+        merged_tags = ["synthesis", *merged_tags]
+    merged_ltags = (
+        list(lesson_tags) if lesson_tags else ["mental-model", "worked-example"]
+    )
+    if interactive_quiz and "interactive-quiz" not in merged_ltags:
+        merged_ltags.append("interactive-quiz")
+    resolved_role = "composite" if (synthesis and not role) else (role or "primitive")
+
+    card = {
+        "id": card_id,
+        "title": title,
+        "domain": domain,
+        "description": description,
+        "role": resolved_role,
+        "depth_tier": tier,
+        "in_scope": not out_of_scope,
+        "foundational": len(merged_prereqs) == 0,
+        "status": "skeleton",
+        "tags": merged_tags,
+        "lesson_tags": merged_ltags,
+        "prerequisites": merged_prereqs,
+        "composed_of": list(composed_of),
+        "related": list(related),
+        "lesson": "",
+    }
+    return ordered_card(card, schema["card_field_order"])
 
 
 def cmd_scaffold(args: argparse.Namespace, schema: dict[str, Any]) -> int:
@@ -832,40 +1639,25 @@ def cmd_scaffold(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         )
         return 1
 
-    prereqs = parse_csv(args.prereqs)
-    composed = parse_csv(args.composed_of)
-    for c in composed:
-        if c not in prereqs:
-            prereqs.append(c)
-    related = parse_csv(args.related)
-    tags = parse_csv(args.tags)
-    if args.synthesis and "synthesis" not in tags:
-        tags = ["synthesis", *tags]
-    ltags = parse_csv(args.lesson_tags) or ["mental-model", "worked-example"]
-
-    card = {
-        "id": args.card_id,
-        "title": args.title,
-        "domain": args.domain,
-        "description": args.description,
-        "role": "composite"
-        if args.synthesis and not args.role
-        else (args.role or "primitive"),
-        "depth_tier": args.tier,
-        "in_scope": not args.out_of_scope,
-        "foundational": len(prereqs) == 0,
-        "status": "skeleton",
-        "tags": tags,
-        "lesson_tags": ltags,
-        "prerequisites": prereqs,
-        "composed_of": composed,
-        "related": related,
-        "lesson": "",
-    }
-    ordered = ordered_card(card, schema["card_field_order"])
+    ordered = build_skeleton_card_dict(
+        card_id=args.card_id,
+        title=args.title,
+        domain=args.domain,
+        description=args.description,
+        role=args.role,
+        tier=args.tier,
+        tags=parse_csv(args.tags),
+        lesson_tags=parse_csv(args.lesson_tags),
+        prereqs=parse_csv(args.prereqs),
+        composed_of=parse_csv(args.composed_of),
+        related=parse_csv(args.related),
+        out_of_scope=args.out_of_scope,
+        synthesis=args.synthesis,
+        interactive_quiz=False,
+        schema=schema,
+    )
     out_path.write_text(dump_json(ordered), encoding="utf-8")
 
-    # Sync index files and validate the new card
     sync_ns = argparse.Namespace(map_dir=str(map_dir), dry_run=False)
     cmd_sync(sync_ns, schema)
     val_ns = argparse.Namespace(
@@ -874,19 +1666,174 @@ def cmd_scaffold(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     return cmd_validate(val_ns, schema)
 
 
+def parse_batch_records(raw_text: str, fmt: str) -> list[dict[str, Any]]:
+    stripped = raw_text.strip()
+    if not stripped:
+        return []
+
+    detected = fmt
+    if detected == "auto":
+        if stripped.startswith("[") or stripped.startswith("{"):
+            detected = "jsonl"
+        else:
+            detected = "tsv"
+
+    records: list[dict[str, Any]] = []
+    if detected == "jsonl":
+        if stripped.startswith("["):
+            parsed = json.loads(stripped)
+            if not isinstance(parsed, list):
+                raise ValueError("JSON batch input starting with '[' must be a list")
+            return [dict(item) for item in parsed]
+        for lineno, line in enumerate(stripped.splitlines(), start=1):
+            ln = line.strip()
+            if not ln or ln.startswith("#"):
+                continue
+            obj = json.loads(ln)
+            if not isinstance(obj, dict):
+                raise ValueError(f"line {lineno}: expected JSON object")
+            records.append(obj)
+        return records
+
+    # TSV format: id \t title \t role \t description \t tags \t lesson_tags \t prereqs \t composed_of \t related
+    for lineno, line in enumerate(raw_text.splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = [c.strip() for c in line.split("\t")]
+        if lineno == 1 or not records:
+            if (
+                cols[0].lower() == "id"
+                and len(cols) >= 4
+                and cols[1].lower() == "title"
+            ):
+                continue
+        if len(cols) < 5:
+            raise ValueError(
+                f"TSV line {lineno}: expected at least 5 tab-separated columns (id, title, role, description, tags), got {len(cols)}"
+            )
+        while len(cols) < 9:
+            cols.append("")
+        records.append(
+            {
+                "id": cols[0],
+                "title": cols[1],
+                "role": cols[2],
+                "description": cols[3],
+                "tags": cols[4],
+                "lesson_tags": cols[5],
+                "prerequisites": cols[6],
+                "composed_of": cols[7],
+                "related": cols[8],
+            }
+        )
+    return records
+
+
+def cmd_scaffold_batch(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    if args.from_file:
+        raw_text = Path(args.from_file).read_text(encoding="utf-8")
+    elif args.stdin:
+        raw_text = sys.stdin.read()
+    else:
+        print("error: provide --from <file> or --stdin", file=sys.stderr)
+        return 2
+
+    try:
+        records = parse_batch_records(raw_text, args.format)
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(f"error parsing batch spec: {exc}", file=sys.stderr)
+        return 2
+
+    if not records:
+        print("error: batch spec contains zero card records", file=sys.stderr)
+        return 2
+
+    map_dir = Path(args.map_dir).resolve()
+    (map_dir / "concepts").mkdir(parents=True, exist_ok=True)
+
+    staged: list[tuple[Path, dict[str, Any]]] = []
+    for idx, rec in enumerate(records, start=1):
+        cid = str(rec.get("id", "")).strip()
+        title = str(rec.get("title", "")).strip()
+        domain = str(rec.get("domain") or args.domain or "").strip()
+        desc = str(rec.get("description", "")).strip()
+        if not (cid and title and domain and desc):
+            print(
+                f"error: record #{idx} ({cid or 'unnamed'}) missing required id, title, domain (or --domain), or description",
+                file=sys.stderr,
+            )
+            return 2
+        is_synth = bool(rec.get("synthesis", False))
+        subdir = "syntheses" if is_synth else "concepts"
+        out_dir = map_dir / subdir
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / f"{cid}.json"
+        if out_path.exists() and not args.force:
+            print(
+                f"error: {out_path} already exists (pass --force to overwrite)",
+                file=sys.stderr,
+            )
+            return 1
+
+        out_of_scope = (
+            not bool(rec["in_scope"]) if "in_scope" in rec else bool(args.out_of_scope)
+        )
+        card = build_skeleton_card_dict(
+            card_id=cid,
+            title=title,
+            domain=domain,
+            description=desc,
+            role=str(rec.get("role") or "primitive").strip(),
+            tier=str(rec.get("depth_tier") or rec.get("tier") or args.tier).strip(),
+            tags=parse_csv(rec.get("tags")),
+            lesson_tags=parse_csv(rec.get("lesson_tags")),
+            prereqs=parse_csv(
+                rec.get("prerequisites")
+                if "prerequisites" in rec
+                else rec.get("prereqs")
+            ),
+            composed_of=parse_csv(rec.get("composed_of")),
+            related=parse_csv(rec.get("related")),
+            out_of_scope=out_of_scope,
+            synthesis=is_synth,
+            interactive_quiz=bool(args.interactive_quiz),
+            schema=schema,
+        )
+        staged.append((out_path, card))
+
+    for out_path, card in staged:
+        out_path.write_text(dump_json(card), encoding="utf-8")
+
+    print(f"scaffold-batch {map_dir.name}: wrote {len(staged)} skeleton card(s)")
+    sync_ns = argparse.Namespace(map_dir=str(map_dir), dry_run=False)
+    cmd_sync(sync_ns, schema)
+    val_ns = argparse.Namespace(
+        map_dir=str(map_dir), card=None, strict=False, json=False, max_issues=30
+    )
+    return cmd_validate(val_ns, schema)
+
+
 def cmd_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     map_dir = Path(args.map_dir).resolve()
+    concepts, syntheses, load_errors = load_map(map_dir)
+    if load_errors:
+        for e in load_errors:
+            print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
     subdir = "syntheses" if args.synthesis else "concepts"
     card_path = map_dir / subdir / f"{args.card_id}.json"
+    is_synth = bool(args.synthesis)
     if not card_path.exists():
-        # Auto-detect if user omitted --synthesis
+        alt_synth = not is_synth
         alt = (
             map_dir
-            / ("concepts" if args.synthesis else "syntheses")
+            / ("syntheses" if alt_synth else "concepts")
             / f"{args.card_id}.json"
         )
         if alt.exists():
             card_path = alt
+            is_synth = alt_synth
         else:
             print(f"error: card not found at {card_path}", file=sys.stderr)
             return 2
@@ -907,52 +1854,129 @@ def cmd_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         print("error: provide --lesson-file <path> or --stdin", file=sys.stderr)
         return 2
 
-    card["lesson"] = lesson_text
-    card["status"] = "generated"
+    candidate = dict(card)
+    candidate["lesson"] = lesson_text
+    candidate["status"] = "generated"
 
     if args.widgets_file:
         widgets = json.loads(Path(args.widgets_file).read_text(encoding="utf-8"))
         if widgets:
-            card["widgets"] = widgets
+            candidate["widgets"] = widgets
         else:
-            card.pop("widgets", None)
+            candidate.pop("widgets", None)
     elif args.clear_widgets:
-        card.pop("widgets", None)
+        candidate.pop("widgets", None)
 
-    card_path.write_text(
-        dump_json(ordered_card(card, schema["card_field_order"])), encoding="utf-8"
+    ordered = ordered_card(candidate, schema["card_field_order"])
+    rel = str(card_path.relative_to(map_dir))
+
+    errors, warnings, _ = validate_single_card(
+        args.card_id,
+        ordered,
+        rel,
+        is_synth,
+        schema,
+        set(concepts.keys()),
+        set(syntheses.keys()),
     )
-    val_ns = argparse.Namespace(
-        map_dir=str(map_dir),
-        card=args.card_id,
-        strict=args.strict,
-        json=False,
-        max_issues=20,
+    eff_errors = list(errors)
+    eff_warnings = list(warnings)
+    if args.strict:
+        eff_errors.extend(eff_warnings)
+        eff_warnings = []
+
+    if eff_errors:
+        print(
+            f"write ABORTED for {args.card_id}: validation failed before touching disk "
+            f"(errors={len(eff_errors)} warnings={len(eff_warnings)})",
+            file=sys.stderr,
+        )
+        for e in eff_errors[:25]:
+            print(f"  ERROR: {e}", file=sys.stderr)
+        for w in eff_warnings[:25]:
+            print(f"  WARN:  {w}", file=sys.stderr)
+        return 1
+
+    wdict = ordered.get("widgets") if isinstance(ordered.get("widgets"), dict) else {}
+    info = inspect_lesson_layout(ordered, lesson_text, wdict, rel, schema)
+
+    if args.dry_run:
+        print(
+            f"[dry-run] write {args.card_id}: valid (words={info['body_words']}, "
+            f"content_h2={info['content_h2_count']}, visual_titles={info['visual_titles']}/{info['max_visual_titles']}, "
+            f"warnings={len(eff_warnings)})"
+        )
+        for w in eff_warnings[:20]:
+            print(f"  WARN:  {w}")
+        return 0
+
+    card_path.write_text(dump_json(ordered), encoding="utf-8")
+    print(
+        f"wrote {rel}: status=generated words={info['body_words']} "
+        f"content_h2={info['content_h2_count']} visual_titles={info['visual_titles']}/{info['max_visual_titles']} "
+        f"warnings={len(eff_warnings)}"
     )
-    return cmd_validate(val_ns, schema)
+    for w in eff_warnings[:20]:
+        print(f"  WARN:  {w}")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="cmap",
-        description="Zero-dependency CLI for validating, syncing, and authoring concept maps.",
+        description="Zero-dependency CLI for validating, linting, syncing, and authoring concept maps.",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
 
     p_val = sub.add_parser(
         "validate",
-        help="Validate schema, graph invariants, headings, and pedagogy rules",
+        help="Validate schema, graph invariants, title economy, and pedagogy rules",
     )
     p_val.add_argument("map_dir", help="Path to <domain>-concept-map directory")
     p_val.add_argument("--card", help="Validate a single card id")
     p_val.add_argument(
-        "--strict", action="store_true", help="Treat pedagogy warnings as errors"
+        "--strict", action="store_true", help="Treat pedagogy/layout warnings as errors"
     )
     p_val.add_argument(
         "--json", action="store_true", help="Emit machine-readable JSON output"
     )
     p_val.add_argument(
         "--max-issues", type=int, default=30, help="Max issues printed per category"
+    )
+
+    p_lint = sub.add_parser(
+        "lint",
+        help="Pre-flight lint a candidate or stored lesson for title economy and layout rules",
+    )
+    p_lint.add_argument("map_dir", help="Path to <domain>-concept-map directory")
+    p_lint.add_argument("--card", required=True, help="Target card id")
+    p_lint.add_argument("--lesson-file", help="Candidate Markdown lesson file to lint")
+    p_lint.add_argument(
+        "--stdin", action="store_true", help="Read candidate Markdown lesson from stdin"
+    )
+    p_lint.add_argument(
+        "--widgets-file", help="Optional candidate JSON file defining widgets object"
+    )
+    p_lint.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit non-zero on layout/pedagogy warnings",
+    )
+    p_lint.add_argument(
+        "--json", action="store_true", help="Emit machine-readable JSON output"
+    )
+
+    p_out = sub.add_parser(
+        "outline",
+        help="Inspect the heading/callout/widget outline and section word counts",
+    )
+    p_out.add_argument("map_dir", help="Path to <domain>-concept-map directory")
+    p_out.add_argument("card_id", nargs="?", help="Optional single card id to inspect")
+    p_out.add_argument(
+        "--limit", type=int, default=40, help="Max rows printed in map-wide mode"
+    )
+    p_out.add_argument(
+        "--json", action="store_true", help="Emit machine-readable JSON output"
     )
 
     p_sync = sub.add_parser(
@@ -977,7 +2001,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     p_q = sub.add_parser(
-        "queue", help="Show map stats and topological generation queue"
+        "queue", help="Show map stats and topological generation or layout-repair queue"
     )
     p_q.add_argument("map_dir", help="Path to <domain>-concept-map directory")
     p_q.add_argument(
@@ -985,9 +2009,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_q.add_argument(
         "--mode",
-        choices=("skeleton", "under-budget", "unmaterialized", "all"),
+        choices=("skeleton", "under-budget", "layout", "unmaterialized", "all"),
         default="skeleton",
-        help="Queue filter mode",
+        help="Queue filter mode ('layout' lists cards failing current layout/pedagogy rules)",
     )
     p_q.add_argument("--limit", type=int, default=25, help="Max items printed")
 
@@ -1023,9 +2047,56 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_sc.add_argument("--force", action="store_true", help="Overwrite existing card")
 
+    p_sb = sub.add_parser(
+        "scaffold-batch",
+        help="Batch-create skeleton cards from compact TSV or JSONL/JSON and sync/validate",
+    )
+    p_sb.add_argument("map_dir", help="Path to <domain>-concept-map directory")
+    p_sb.add_argument("--from", dest="from_file", help="Path to TSV or JSONL/JSON spec")
+    p_sb.add_argument(
+        "--stdin", action="store_true", help="Read TSV or JSONL/JSON spec from stdin"
+    )
+    p_sb.add_argument(
+        "--format",
+        choices=("auto", "tsv", "jsonl"),
+        default="auto",
+        help="Input spec format (default: auto)",
+    )
+    p_sb.add_argument("--domain", default="", help="Default kebab-case domain slug")
+    p_sb.add_argument(
+        "--tier",
+        default="primer",
+        choices=("primer", "working", "comprehensive"),
+        help="Default depth_tier",
+    )
+    p_sb.add_argument(
+        "--interactive-quiz",
+        action="store_true",
+        help="Append 'interactive-quiz' to lesson_tags on all emitted cards",
+    )
+    p_sb.add_argument(
+        "--out-of-scope",
+        action="store_true",
+        help="Default in_scope: false unless overridden per record",
+    )
+    p_sb.add_argument("--force", action="store_true", help="Overwrite existing cards")
+
+    p_ex = sub.add_parser(
+        "extract",
+        help="Export a card's Markdown lesson (and optional widgets JSON) for editing",
+    )
+    p_ex.add_argument("map_dir", help="Path to <domain>-concept-map directory")
+    p_ex.add_argument("card_id", help="Target card id")
+    p_ex.add_argument(
+        "-o", "--output", help="Output Markdown file path (default: stdout)"
+    )
+    p_ex.add_argument(
+        "--widgets-out", help="Optional path to write the card's widgets JSON"
+    )
+
     p_wr = sub.add_parser(
         "write",
-        help="Safely write lesson + widgets into a card, protecting status=edited",
+        help="Validate first, then safely write lesson + widgets into a card (protecting status=edited)",
     )
     p_wr.add_argument("map_dir", help="Path to <domain>-concept-map directory")
     p_wr.add_argument("card_id", help="Target card id")
@@ -1048,7 +2119,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Allow overwriting a card with status=edited",
     )
     p_wr.add_argument(
-        "--strict", action="store_true", help="Fail if pedagogy warnings occur"
+        "--strict",
+        action="store_true",
+        help="Abort write without modifying disk if layout/pedagogy warnings occur",
+    )
+    p_wr.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate candidate write without modifying files on disk",
     )
 
     return p
@@ -1059,19 +2137,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     schema = load_schema()
 
-    if args.cmd == "validate":
-        return cmd_validate(args, schema)
-    if args.cmd == "sync":
-        return cmd_sync(args, schema)
-    if args.cmd == "context":
-        return cmd_context(args, schema)
-    if args.cmd == "queue":
-        return cmd_queue(args, schema)
-    if args.cmd == "scaffold":
-        return cmd_scaffold(args, schema)
-    if args.cmd == "write":
-        return cmd_write(args, schema)
-    return 2
+    dispatch = {
+        "validate": cmd_validate,
+        "lint": cmd_lint,
+        "outline": cmd_outline,
+        "sync": cmd_sync,
+        "context": cmd_context,
+        "queue": cmd_queue,
+        "scaffold": cmd_scaffold,
+        "scaffold-batch": cmd_scaffold_batch,
+        "extract": cmd_extract,
+        "write": cmd_write,
+    }
+    return dispatch[args.cmd](args, schema)
 
 
 if __name__ == "__main__":

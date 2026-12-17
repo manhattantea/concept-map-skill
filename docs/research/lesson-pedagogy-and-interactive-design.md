@@ -68,6 +68,9 @@ Comparing the reference Tufte-style light-theme HTML workbench against the curre
 
 ## 3. Pedagogical Calibration: Length, Effort Depth & Section Rhythm
 
+> [!IMPORTANT]
+> **Superseded Authoring Rules (2026-12-17):** Sections 3.2 and 3.3 below reflect an earlier initial-sizing draft (300–500 word NN/g-style brief cards, mandatory `> [!NOTE]`/`> [!WALKTHROUGH]` boxes, and offloaded prerequisite definitions). They are superseded by [references/lesson-pedagogy.md](../../references/lesson-pedagogy.md) and `lesson_contract` in [references/schema.json](../../references/schema.json), which establish chapter-depth prose budgets, on-paper prerequisite grounding, strict title economy (`≤ 5` visual titles per 1,000 words), and the **Orient → Work → Generalize → Transfer** arc documented in Section 6 below. Sections 1, 2, 4, and 5 remain active reference analysis for `concept-map-gui` visual and widget ergonomics.
+
 Lesson depth should scale with **element interactivity**—the number of interacting concepts a learner must hold in working memory simultaneously (**Sweller, 2010**)—and avoid the **expertise reversal effect** (**Kalyuga, Ayres, Chandler & Sweller, 2003**), where verbose beginner scaffolding slows down and degrades learning for experienced readers or simple atomic concepts.
 
 ### 3.1 Mapping `concept-map` to Diátaxis & Merrill's First Principles
@@ -166,3 +169,56 @@ Without waiting for GUI changes, `SKILL.md` Mode B should enforce these widget a
 15. **Victor, B. (2011).** *Explorable Explanations.* https://worrydream.com/ExplorableExplanations/
 16. **Victor, B. (2012).** *Learnable Programming: Designing a programming system for understanding programmers.* https://worrydream.com/LearnableProgramming/
 17. **W3C (2023; updated 2024).** *Web Content Accessibility Guidelines (WCAG) 2.2* — Success Criteria 1.4.3 Contrast (Minimum) and 1.4.11 Non-text Contrast. https://www.w3.org/TR/WCAG22/
+
+---
+
+## 6. 2026-12-17 Revision: Title Economy & Progressive Context-Zoom Arc (*Orient → Work → Generalize → Transfer*)
+
+Auditing 198 generated lessons across `reinforcement-learning-concept-map` and `tensorflow-1-concept-map` revealed that prescribing *mandatory section contents and callout boxes* (`##` headings + `> [!NOTE] Core Idea` + `> [!WALKTHROUGH]` + `> [!WARNING]` + titled widgets) inflates visual titles to 8–11 per card while starving individual sections (91 of 617 sections fell below 150 words), and opens with naive-approach failure before orienting novices or proving transfer to new contexts.
+
+The active authoring rules in [references/lesson-pedagogy.md](../../references/lesson-pedagogy.md) map directly to primary learning-science findings:
+
+| Authoring Rule | Empirical / Theoretical Basis | Primary Sources |
+|---|---|---|
+| **Fewer, fuller sections (`≥ 220` words) filling inference gaps in prose** | Low-prior-knowledge readers learn significantly more from high-coherence connected prose than fragmented text; repairing inference gaps improves recall and conceptual structure. | McNamara, Kintsch, Songer & Kintsch (1996); Britton & Gülgöz (1991) |
+| **Title economy (`≤ 5` visual titles / 1,000w; `≤ 8` words/heading; zero echo)** | Headings aid memory for topic structure on unfamiliar topics when selective, whereas excessive or echoed headings fracture reading without improving overall recall. | Lorch (1989); Lorch & Lorch (1996); Hartley & Trueman (1985) |
+| **Stage 1 (*Orient*) before failure/problem-solving; concrete objects on paper** | Pre-training component names and behaviors before complex mechanisms improves transfer; advance conceptual organizers improve retention. | Mayer, Mathias & Wetzell (2002); Ausubel (1960) |
+| **Given → new section hand-offs & concrete-before-symbol progression** | Readers process sentences faster when given referents have direct prior antecedents; concrete → idealized → abstract fading outperforms abstract-first exposition. | Haviland & Clark (1974); Fyfe, McNeil, Son & Goldstone (2014) |
+| **Stage 2 (*Work*) subgoal-named roadblocks flagged & repaired immediately** | Subgoal-labeled worked steps improve transfer in math and programming; unflagged erroneous examples help only high-knowledge learners, whereas explained errors inside worked traces build conceptual understanding safely for novices. | Catrambone (1998); Margulieux, Guzdial & Catrambone (2012); Große & Renkl (2007); Booth et al. (2013); Adams et al. (2014); Chi et al. (1989) |
+| **Stage 3 (*Generalize*) contrasting boundary case** | Side-by-side comparison and contrasting cases sharpen procedural flexibility and prepare learners to notice invariant boundaries. | Schwartz & Bransford (1998); Rittle-Johnson & Star (2007) |
+| **Stage 4 (*Transfer*) across ≥ 2 varied contexts + 1 look-alike non-case** | Comparing two varied analogs induces a transferable schema far more reliably than a single example or abstract rule; transfer varies across multiple context dimensions. | Gick & Holyoak (1983); Barnett & Ceci (2002); Renkl & Atkinson (2003); Sweller, van Merriënboer & Paas (2019) |
+| **Pre-flight Can-Do targets & domain-specific practice frameworks** | Design frameworks for backward outcome alignment, action-first minimalist API documentation, and Predict–Run–Modify code progression. *(design frameworks)* | Wiggins & McTighe (2005); Carroll (1990); van der Meij & Carroll (1995); Sentance, Waite & Kallia (2019); Lee et al. (2011); van Merriënboer, Clark & de Croock (2002); Rosenshine (2012) |
+
+### Additional Verified References (2026-12-17)
+
+18. **Adams, D. M., McLaren, B. M., Durkin, K., Mayer, R. E., Rittle-Johnson, B., Isotani, S., & van Velsen, M. (2014).** *Using erroneous examples to improve mathematics learning with a web-based tutoring system.* Computers in Human Behavior, 36, 401–411. https://doi.org/10.1016/j.chb.2014.03.053
+19. **Ausubel, D. P. (1960).** *The use of advance organizers in the learning and retention of meaningful verbal material.* Journal of Educational Psychology, 51(5), 267–272. https://doi.org/10.1037/h0046669
+20. **Barnett, S. M., & Ceci, S. J. (2002).** *When and where do we apply what we learn? A taxonomy for far transfer.* Psychological Bulletin, 128(4), 612–637. https://doi.org/10.1037/0033-2909.128.4.612
+21. **Booth, J. L., Lange, K. E., Koedinger, K. R., & Newton, K. J. (2013).** *Using example problems to improve student learning in algebra: Differentiating between correct and incorrect examples.* Learning and Instruction, 25, 24–34. https://doi.org/10.1016/j.learninstruc.2012.11.002
+22. **Britton, B. K., & Gülgöz, S. (1991).** *Using Kintsch's computational model to improve instructional text: Effects of repairing inference calls on recall and cognitive structures.* Journal of Educational Psychology, 83(3), 329–345. https://doi.org/10.1037/0022-0663.83.3.329
+23. **Carroll, J. M. (1990).** *The Nurnberg Funnel: Designing Minimalist Instruction for Practical Computer Skill.* MIT Press. ISBN 978-0-262-03163-9
+24. **Catrambone, R. (1998).** *The subgoal learning model: Creating better examples so that students can solve novel problems.* Journal of Experimental Psychology: General, 127(4), 355–376. https://doi.org/10.1037/0096-3445.127.4.355
+25. **Chi, M. T. H., Bassok, M., Lewis, M. W., Reimann, P., & Glaser, R. (1989).** *Self-explanations: How students study and use examples in learning to solve problems.* Cognitive Science, 13(2), 145–182. https://doi.org/10.1207/s15516709cog1302_1
+26. **Fyfe, E. R., McNeil, N. M., Son, J. Y., & Goldstone, R. L. (2014).** *Concreteness fading in mathematics and science instruction: A systematic review.* Educational Psychology Review, 26(1), 9–25. https://doi.org/10.1007/s10648-014-9249-3
+27. **Gick, M. L., & Holyoak, K. J. (1983).** *Schema induction and analogical transfer.* Cognitive Psychology, 15(1), 1–38. https://doi.org/10.1016/0010-0285(83)90002-6
+28. **Große, C. S., & Renkl, A. (2007).** *Finding and fixing errors in worked examples: Can this foster learning outcomes?* Learning and Instruction, 17(6), 612–634. https://doi.org/10.1016/j.learninstruc.2007.09.008
+29. **Hartley, J., & Trueman, M. (1985).** *A research strategy for text designers: The role of headings.* Instructional Science, 14(2), 99–155. https://doi.org/10.1007/BF00052394
+30. **Haviland, S. E., & Clark, H. H. (1974).** *What's new? Acquiring new information as a process in comprehension.* Journal of Verbal Learning and Verbal Behavior, 13(5), 512–521. https://doi.org/10.1016/S0022-5371(74)80003-4
+31. **Kapur, M. (2008).** *Productive failure.* Cognition and Instruction, 26(3), 379–424. https://doi.org/10.1080/07370000802212669
+32. **Kapur, M. (2016).** *Examining productive failure, productive success, unproductive failure, and unproductive success in learning.* Educational Psychologist, 51(2), 289–299. https://doi.org/10.1080/00461520.2016.1155457
+33. **Lee, I., Martin, F., Denner, J., Coulter, B., Allan, W., Erickson, J., Malyn-Smith, J., & Werner, L. (2011).** *Computational thinking for youth in practice.* ACM Inroads, 2(1), 32–37. https://doi.org/10.1145/1929887.1929902
+34. **Loibl, K., Roll, I., & Rummel, N. (2017).** *Towards a theory of when and how problem solving followed by instruction supports learning.* Educational Psychology Review, 29(4), 693–715. https://doi.org/10.1007/s10648-016-9379-x
+35. **Lorch, R. F. (1989).** *Text-signaling devices and their effects on reading and memory processes.* Educational Psychology Review, 1(3), 209–234. https://doi.org/10.1007/BF01320135
+36. **Lorch, R. F., & Lorch, E. P. (1996).** *Effects of headings on text recall and summarization.* Contemporary Educational Psychology, 21(3), 261–278. https://doi.org/10.1006/ceps.1996.0022
+37. **Margulieux, L. E., Guzdial, M., & Catrambone, R. (2012).** *Subgoal-labeled instructional material improves performance and transfer in learning to develop mobile applications.* Proceedings of ICER '12, 71–78. https://doi.org/10.1145/2361276.2361291
+38. **Mayer, R. E., Mathias, A., & Wetzell, K. (2002).** *Fostering understanding of multimedia messages through pre-training: Evidence for a two-stage theory of mental model construction.* Journal of Experimental Psychology: Applied, 8(3), 147–154. https://doi.org/10.1037/1076-898X.8.3.147
+39. **McNamara, D. S., Kintsch, E., Songer, N. B., & Kintsch, W. (1996).** *Are good texts always better? Interactions of text coherence, background knowledge, and levels of understanding in learning from text.* Cognition and Instruction, 14(1), 1–43. https://doi.org/10.1207/s1532690xci1401_1
+40. **Renkl, A., & Atkinson, R. K. (2003).** *Structuring the transition from example study to problem solving in cognitive skill acquisition: A cognitive load perspective.* Educational Psychologist, 38(1), 15–22. https://doi.org/10.1207/S15326985EP3801_3
+41. **Rittle-Johnson, B., & Star, J. R. (2007).** *Does comparing solution methods facilitate conceptual and procedural knowledge? An experimental study on learning to solve equations.* Journal of Educational Psychology, 99(3), 561–574. https://doi.org/10.1037/0022-0663.99.3.561
+42. **Rosenshine, B. (2012).** *Principles of instruction: Research-based strategies that all teachers should know.* American Educator, 36(1), 12–19. (Keywords to look up: `Rosenshine 2012 Principles of instruction American Educator`)
+43. **Schwartz, D. L., & Bransford, J. D. (1998).** *A time for telling.* Cognition and Instruction, 16(4), 475–522. https://doi.org/10.1207/s1532690xci1604_4
+44. **Sentance, S., Waite, J., & Kallia, M. (2019).** *Teaching computer programming with PRIMM: A sociocultural perspective.* Computer Science Education, 29(2–3), 136–176. https://doi.org/10.1080/08993408.2019.1608781
+45. **Sweller, J., van Merriënboer, J. J. G., & Paas, F. (2019).** *Cognitive architecture and instructional design: 20 years later.* Educational Psychology Review, 31(2), 261–292. https://doi.org/10.1007/s10648-019-09465-5
+46. **van der Meij, H., & Carroll, J. M. (1995).** *Principles and heuristics for designing minimalist instruction.* Technical Communication, 42(2), 243–261. (Keywords to look up: `van der Meij Carroll 1995 principles heuristics minimalist instruction`)
+47. **van Merriënboer, J. J. G., Clark, R. E., & de Croock, M. B. M. (2002).** *Blueprints for complex learning: The 4C/ID-model.* Educational Technology Research and Development, 50(2), 39–61. https://doi.org/10.1007/BF02504993
+48. **Wiggins, G., & McTighe, J. (2005).** *Understanding by Design* (expanded 2nd ed.). ASCD. ISBN 978-1-4166-0035-0

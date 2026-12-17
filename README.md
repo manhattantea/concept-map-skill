@@ -45,15 +45,16 @@ Invoke the skill in any compatible agent:
    - Sub-areas to include or exclude for broad topics (with a default "cover core fundamentals" option).
    - Whether to include interactive questions and quizzes (`quiz` widgets and `> [!SOLUTION]` hand-checks) when generating lessons (`yes` or `no`, persisted via `"interactive-quiz"` in `lesson_tags`).
    - Kebab-case `domain` slug (for example, `linear-algebra`).
-2. **Audit and emit:** The agent silently audits every candidate term against the By-Hand Trace Test, Composition Closure, Abstraction-Layer Ceiling, and Conceptual-Only Filter, then writes and verifies `<domain>-concept-map/` in one shot. When the user asked about a specific problem or design goal, the completion reply also highlights a **Recommended Focus** shortlist of 5–8 highest-relevance concepts to study first.
+2. **Audit and emit (`scaffold-batch`):** The agent silently audits every candidate term against the By-Hand Trace Test, Composition Closure, Abstraction-Layer Ceiling, and Conceptual-Only Filter, then emits and validates `<domain>-concept-map/` in one shot via `cmap.py scaffold-batch` from a compact TSV/JSONL spec. When the user asked about a specific problem or design goal, the completion reply also highlights a **Recommended Focus** shortlist of 5–8 highest-relevance concepts to study first.
 
 ### Mode B: Populate Lesson & Recurse Prerequisites
 
 Ask the agent (or a GUI LLM prompt reading `references/schema.json`) to populate a card such as `concepts/b-tree-index.json`:
 
-- Writes each card independently and self-contained (with on-paper concrete grounding of prerequisite structures, concept-specific `##` headings, and direct runnable code examples on coding-framework maps such as `dear-imgui`).
-- Populates `lesson` with textbook-grade, zero-HTML GitHub-Flavored Markdown organized into a progressive 4-section narrative arc (1–2+ pages of body prose scaling with concept complexity, plus mandatory `## References`) with callouts (`> [!WALKTHROUGH]` / `> [!TIP]` / `> [!WARNING]` / opt-in `> [!SOLUTION]`), `$...$` / `$$...$$` LaTeX, `[[concept-id]]` wikilinks, and `::widget[<id>]` markers backed by an optional top-level `"widgets"` JSON map (`diagram`, `stepper`, and opt-in `quiz` blocks).
-- Transitions `status` from `"skeleton"` to `"generated"` while protecting user `"edited"` cards.
+- Writes each card independently and self-contained (with on-paper concrete grounding of prerequisite structures, concept-specific `##` headings, and direct runnable code examples on coding-framework maps such as `dear-imgui` or `tensorflow-1`).
+- Populates `lesson` with zero-HTML GitHub-Flavored Markdown following a context-agnostic 4-stage teaching arc (**Orient → Work → Generalize → Transfer**, plus mandatory `## References`): settles concrete meaning first, traces one concrete problem through 2–3 flagged roadblocks in flowing prose, extracts governing rules with a contrasting boundary case, and applies the concept across two varied fresh contexts plus a look-alike non-case.
+- Enforces strict **title economy** (`2–5` content `##` sections scaled to word count, `≥ 220` words/section, `≤ 8` words/heading, no `: ` stacked double titles, `< 60%` stem overlap across titles, sparse optional callouts, and `≤ 5` visual titles per 1,000 words) plus `$...$` / `$$...$$` LaTeX, `[[concept-id]]` wikilinks, and `::widget[<id>]` markers (`diagram`, `stepper`, and opt-in `quiz`).
+- Validates before writing to disk (`status: "generated"` only on pass) while protecting user `"edited"` cards.
 - Creates missing prerequisite cards on the fly in the same flat `concepts/<id>.json` directory (`in_scope: false`) and recurses backward until hitting bare foundational cards (`foundational: true`, `prerequisites: []`), keeping `terms.txt` sorted A–Z.
 
 ### Mode C: Standalone Synthesis Cards (Opt-In)
@@ -65,12 +66,16 @@ Explicitly combine two or more concepts with a genuine interaction (such as `mul
 Because `scripts/cmap.py` uses only the Python 3 standard library and sits inside the skill folder, it installs and travels automatically with `npx skills add` or `git clone`:
 
 ```bash
-python3 scripts/cmap.py validate <domain>-concept-map [--strict]
+python3 scripts/cmap.py validate <domain>-concept-map [--card <id>] [--strict]
+python3 scripts/cmap.py lint <domain>-concept-map --card <id> [--lesson-file lesson.md] [--strict]
+python3 scripts/cmap.py outline <domain>-concept-map [<id>]
 python3 scripts/cmap.py sync <domain>-concept-map
 python3 scripts/cmap.py context <domain>-concept-map <card-id>
-python3 scripts/cmap.py queue <domain>-concept-map [--mode skeleton|under-budget|unmaterialized]
+python3 scripts/cmap.py queue <domain>-concept-map [--mode skeleton|under-budget|layout|unmaterialized|all]
 python3 scripts/cmap.py scaffold <domain>-concept-map <id> [--synthesis] ...
-python3 scripts/cmap.py write <domain>-concept-map <id> --lesson-file lesson.md
+python3 scripts/cmap.py scaffold-batch <domain>-concept-map --from cards.tsv --domain <domain> --tier <tier>
+python3 scripts/cmap.py extract <domain>-concept-map <id> -o lesson.md
+python3 scripts/cmap.py write <domain>-concept-map <id> --lesson-file lesson.md [--strict] [--dry-run]
 ```
 
 ## Output Layout
@@ -142,10 +147,11 @@ Every card in `concepts/<id>.json` follows the exact 15-key schema defined in [r
 .
 ├── SKILL.md                   # Skill definition and three-mode execution workflow
 ├── scripts/
-│   └── cmap.py                # Zero-dependency Python CLI (validate, sync, context, queue, scaffold, write)
+│   └── cmap.py                # Zero-dependency Python CLI (validate, lint, outline, sync, context, queue, scaffold, scaffold-batch, extract, write)
 ├── references/
-│   ├── schema.json            # Canonical 15-key JSON schema, synthesis contract, enums, lesson contract, and examples
-│   └── lesson-pedagogy.md     # Mode B prose depth, on-paper grounding, heading progression, and widget rules
+│   ├── schema.json            # Canonical 15-key JSON schema, synthesis contract, enums, layout_limits, and examples
+│   ├── lesson-pedagogy.md     # Mode B Orient->Work->Generalize->Transfer arc, title economy, domain adapter, and widgets
+│   └── exemplars/             # Strict-lint-verified exemplar lessons (math, coding framework, data indexing)
 ├── README.md
 └── LICENSE
 ```
