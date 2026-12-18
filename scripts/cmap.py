@@ -12,12 +12,15 @@ Commands:
   scaffold-batch  Create or update many skeleton cards at once from compact TSV or JSONL/JSON.
   extract         Export a card's Markdown lesson (and optional widgets JSON) for editing.
   write           Validate first, then safely inject Markdown lesson (and optional widgets) into a card.
+  reset           Archive failing or selected lessons and revert cards to valid skeletons.
+  brief           Emit a self-contained single-card writer prompt for a fresh subagent.
 """
 
 from __future__ import annotations
 
 import argparse
 from collections import Counter, defaultdict, deque
+from datetime import datetime, timezone
 import json
 import math
 from pathlib import Path
@@ -40,6 +43,124 @@ CALLOUT_START_RE = re.compile(r"^>\s*\[!([A-Z]+)\][ \t]*(.*)$")
 BOLD_LINE_RE = re.compile(r"^\*\*([^*\n]{2,90})\*\*:?[ \t]*$")
 STACKED_TITLE_RE = re.compile(r"(?::\s+|\s+—\s+|\s+--\s+)")
 TOKEN_RE = re.compile(r"[a-z0-9]+")
+CODE_FENCE_RE = re.compile(r"^([`~]{3,})([^\n]*)\n(.*?)\n\1[ \t]*$", re.M | re.S)
+INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+COMMENT_MARK_RE = re.compile(r"(#|//|--|/\*)")
+NON_CODE_FENCE_LANGS = {
+    "text",
+    "txt",
+    "plaintext",
+    "console",
+    "output",
+    "shell-session",
+    "json",
+    "yaml",
+    "yml",
+    "toml",
+    "csv",
+    "diff",
+    "markdown",
+    "md",
+    "mermaid",
+    "math",
+}
+MIN_STATEMENTS_FOR_STATE_CHECK = 3
+
+# Mechanical anti-slop phrases (warnings only; kept narrow to avoid false positives).
+SLOP_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    (
+        "syllabus opener",
+        re.compile(
+            r"\b(?:in this (?:section|lesson|chapter|card)|by the end of this|"
+            r"now that we(?:'ve| have)? (?:covered|seen|learned)|"
+            r"let'?s (?:dive|explore|take a (?:closer )?look))\b",
+            re.I,
+        ),
+    ),
+    (
+        "hype word",
+        re.compile(
+            r"\b(?:delve[sd]?|delving|tapestry|pivotal|paramount|seamless(?:ly)?|"
+            r"game-?changer|unlock(?:s|ing)? the power)\b",
+            re.I,
+        ),
+    ),
+    (
+        "telegraphed contrast",
+        re.compile(
+            r"\b(?:it'?s|it is|this is|that'?s) not (?:just |merely |only )?"
+            r"[^.;:!?\n]{1,40}?[,;—–]\s*(?:it'?s|it is|but)\b",
+            re.I,
+        ),
+    ),
+]
+
+# Stable rule ids for lint messages: (rule_id, category, message pattern).
+# Category "length" is review-only: it never blocks --strict and never triggers a reset.
+ISSUE_RULES: list[tuple[str, str, re.Pattern[str]]] = [
+    (rid, cat, re.compile(pat))
+    for rid, cat, pat in (
+        ("under-budget", "length", r"body prose under budget"),
+        ("over-ceiling", "length", r"exceeds soft ceiling"),
+        ("boilerplate-heading", "structure", r"banned boilerplate H2"),
+        ("h1-start", "structure", r"starts with H1"),
+        ("unheaded-intro", "structure", r"unheaded text before"),
+        ("missing-references", "structure", r"missing mandatory bottom"),
+        ("section-count", "structure", r"content ## section count"),
+        ("thin-paragraphs", "depth", r"full prose paragraph"),
+        ("thin-section", "depth", r"section '## .*' is too thin"),
+        ("thin-subheading", "depth", r"subheading '### .*' is too thin"),
+        ("h3-in-short-section", "titles", r"uses ### subheadings"),
+        ("deep-heading", "titles", r"deep heading"),
+        ("long-heading", "titles", r"heading '.*' exceeds \d+ words"),
+        ("stacked-title", "titles", r"stacks two titles"),
+        ("too-many-callouts", "titles", r"too many callout boxes"),
+        ("short-callout", "titles", r"callout \[!.*is too brief"),
+        ("bold-pseudo-heading", "titles", r"standalone bold line"),
+        ("title-budget", "titles", r"visual title count"),
+        ("title-echo", "titles", r"merely echoes card title"),
+        ("title-overlap", "titles", r"repeated/overlapping titles"),
+        ("repeated-h2-across-cards", "titles", r"repeated H2 heading"),
+        ("wikilink", "links", r"wikilink \[\["),
+        ("prose-slop", "prose", r"slop phrase"),
+        ("code-state", "prose", r"shows no resulting state"),
+        ("plan-targets", "plan", r"plan: can-do targets"),
+        ("plan-roadblocks", "plan", r"plan: roadblocks"),
+        ("plan-contrast", "plan", r"plan: missing (?:contrast|non-case)"),
+        ("plan-format", "plan", r"plan: (?:no sections|section line)"),
+        ("widgets", "schema", r"widget|SOLUTION|quiz"),
+    )
+]
+
+# One-line repair hints per rule id. Never quote the failing text back to the writer.
+RULE_HINTS: dict[str, str] = {
+    "under-budget": "Lesson ran short; add depth through a sharper boundary case or richer transfer, never filler.",
+    "over-ceiling": "Lesson ran long; cut repetition and side tangents.",
+    "boilerplate-heading": "Headings were stamped template labels; name what each section does for this specific concept.",
+    "h1-start": "Start directly with the first '## ' heading.",
+    "unheaded-intro": "Start directly with the first '## ' heading; no preamble.",
+    "missing-references": "End with '## References' listing verified sources.",
+    "section-count": "Section count did not fit the lesson length; merge or split sections to match the allowed range.",
+    "thin-paragraphs": "Sections leaned on lists or callouts; give each section at least 2 full prose paragraphs.",
+    "thin-section": "Some sections were thin; merge them or develop the worked trace.",
+    "thin-subheading": "Subsections were thin; fold them into the parent section's prose.",
+    "h3-in-short-section": "Subheadings appeared in short sections; use plain prose transitions instead.",
+    "deep-heading": "Use only '##' and '###' headings.",
+    "long-heading": "Headings were too long; keep each heading to one idea in 8 words or fewer.",
+    "stacked-title": "Headings glued two titles with ': ' or ' — '; keep one idea per heading.",
+    "too-many-callouts": "Too many callout boxes; move worked traces and warnings into prose.",
+    "short-callout": "Callouts were too short; fold short remarks into prose.",
+    "bold-pseudo-heading": "Standalone bold lines acted as headings; integrate them into paragraphs.",
+    "title-budget": "Too many visual titles; use fewer headings, callouts, and titled widgets.",
+    "title-echo": "Headings only restated the card title; give each a distinct subgoal.",
+    "title-overlap": "Headings repeated each other's wording; vary them by naming each section's job.",
+    "repeated-h2-across-cards": "Headings were copied across cards; write concept-specific headings.",
+    "wikilink": "Wikilinks pointed at unknown ids; link only to declared prerequisites, related cards, or existing cards.",
+    "prose-slop": "Prose used filler phrases; open on the concrete point and state claims plainly.",
+    "code-state": "Code blocks hid their resulting state; show values after each changing line with inline comments or an output block.",
+    "schema": "Card failed schema checks; fix the reported fields.",
+    "widgets": "Widget markers and the widgets object disagreed; keep them in sync.",
+}
 
 BANNED_BOILERPLATE_HEADINGS = {
     "motivation & core mental model",
@@ -343,6 +464,132 @@ def find_bold_pseudo_headings(uncode_text: str) -> list[str]:
     return found
 
 
+def issue_rule(message: str) -> tuple[str, str]:
+    """Map a lint message to its stable (rule_id, category)."""
+    for rid, cat, pat in ISSUE_RULES:
+        if pat.search(message):
+            return rid, cat
+    return "schema", "schema"
+
+
+def is_length_issue(message: str) -> bool:
+    return issue_rule(message)[1] == "length"
+
+
+def split_strict(
+    errors: list[str], warnings: list[str], strict: bool
+) -> tuple[list[str], list[str]]:
+    """Promote warnings to errors under --strict, except review-only length issues."""
+    if not strict:
+        return list(errors), list(warnings)
+    promoted = [w for w in warnings if not is_length_issue(w)]
+    review = [w for w in warnings if is_length_issue(w)]
+    return list(errors) + promoted, review
+
+
+def needs_rewrite(errors: list[str], warnings: list[str]) -> bool:
+    """True when a card has errors or any non-length warning."""
+    return bool(errors) or any(not is_length_issue(w) for w in warnings)
+
+
+def rule_counts(messages: list[str]) -> dict[str, int]:
+    return dict(Counter(issue_rule(m)[0] for m in messages).most_common())
+
+
+def issue_label(message: str, is_error: bool) -> str:
+    if is_error:
+        return "ERROR: "
+    return "REVIEW:" if is_length_issue(message) else "WARN:  "
+
+
+def prose_and_code_warnings(body: str, rel_path: str) -> list[str]:
+    """Flag mechanical slop phrases in prose and code blocks that hide their state."""
+    warnings: list[str] = []
+    prose = INLINE_CODE_RE.sub(" ", strip_code_fences(body))
+    for label, pat in SLOP_PATTERNS:
+        hits = [m.group(0) for m in pat.finditer(prose)]
+        if hits:
+            warnings.append(
+                f"{rel_path}: slop phrase ({label}) x{len(hits)}, e.g. {hits[0]!r}"
+            )
+
+    for m in CODE_FENCE_RE.finditer(body):
+        lang = m.group(2).strip().split()[0].lower() if m.group(2).strip() else ""
+        if lang in NON_CODE_FENCE_LANGS:
+            continue
+        lines = [ln.strip() for ln in m.group(3).splitlines() if ln.strip()]
+        has_comment = any(COMMENT_MARK_RE.search(ln) for ln in lines)
+        statements = [ln for ln in lines if not COMMENT_MARK_RE.match(ln)]
+        if has_comment or len(statements) < MIN_STATEMENTS_FOR_STATE_CHECK:
+            continue
+        after = body[m.end() :].lstrip()
+        if after.startswith(("```", "~~~")):
+            continue
+        warnings.append(
+            f"{rel_path}: code block ({len(statements)} statements, starting {statements[0][:40]!r}) "
+            "shows no resulting state; add inline state comments (e.g. '# a == [1, 2, [3]]') or an output block"
+        )
+    return warnings
+
+
+def heading_shape_warnings(
+    items: list[tuple[str, str]], rel_path: str, limits: dict[str, Any]
+) -> list[str]:
+    """Flag over-long headings and colon/dash-stacked double titles."""
+    warnings: list[str] = []
+    for h_kind, h_title in items:
+        h_words = len(h_title.split())
+        if h_words > limits["max_heading_words"]:
+            warnings.append(
+                f"{rel_path}: heading '{h_kind} {h_title}' exceeds {limits['max_heading_words']} words ({h_words} words)"
+            )
+        if STACKED_TITLE_RE.search(h_title):
+            warnings.append(
+                f"{rel_path}: heading '{h_kind} {h_title}' stacks two titles with ': ' or ' — '; state one single idea"
+            )
+    return warnings
+
+
+def title_overlap_warnings(
+    card: dict[str, Any],
+    titled_items: list[tuple[str, str]],
+    rel_path: str,
+    limits: dict[str, Any],
+) -> list[str]:
+    """Flag bare card-title echoes and pairwise stem overlap between titles."""
+    warnings: list[str] = []
+    card_title = (card.get("title") or "").strip()
+    card_stems = content_stems(card_title)
+    norm_sets: list[tuple[str, str, set[str]]] = []
+    for kind, text in titled_items:
+        nstems = concept_normalized_stems(text, card_stems)
+        extra = nstems - {"<CONCEPT>"}
+        if card_stems and not extra:
+            warnings.append(
+                f"{rel_path}: {kind} title {text!r} merely echoes card title {card_title!r} without adding a distinct subgoal"
+            )
+        norm_sets.append((kind, text, nstems))
+
+    jaccard_cap = limits["max_title_stem_jaccard"]
+    for i in range(len(norm_sets)):
+        k1, t1, s1 = norm_sets[i]
+        if not s1:
+            continue
+        for j in range(i + 1, len(norm_sets)):
+            k2, t2, s2 = norm_sets[j]
+            if not s2:
+                continue
+            union = s1 | s2
+            if not union:
+                continue
+            sim = len(s1 & s2) / len(union)
+            if sim >= jaccard_cap:
+                warnings.append(
+                    f"{rel_path}: repeated/overlapping titles ({int(sim * 100)}% stem overlap >= {int(jaccard_cap * 100)}%): {k1} {t1!r} vs {k2} {t2!r}"
+                )
+    return warnings
+
+
 def inspect_lesson_layout(
     card: dict[str, Any],
     lesson: str,
@@ -488,18 +735,14 @@ def inspect_lesson_layout(
         )
 
     all_h3_titles = [m.group(1).strip() for m in H3_RE.finditer(uncode_body)]
-    for h_kind, h_title in [("##", t) for t in content_h2_titles] + [
-        ("###", t) for t in all_h3_titles
-    ]:
-        h_words = len(h_title.split())
-        if h_words > limits["max_heading_words"]:
-            warnings.append(
-                f"{rel_path}: heading '{h_kind} {h_title}' exceeds {limits['max_heading_words']} words ({h_words} words)"
-            )
-        if STACKED_TITLE_RE.search(h_title):
-            warnings.append(
-                f"{rel_path}: heading '{h_kind} {h_title}' stacks two titles with ': ' or ' — '; state one single idea"
-            )
+    warnings.extend(
+        heading_shape_warnings(
+            [("##", t) for t in content_h2_titles]
+            + [("###", t) for t in all_h3_titles],
+            rel_path,
+            limits,
+        )
+    )
 
     callouts = parse_callouts(uncode_body)
     non_solution_callouts = [c for c in callouts if c["type"] != "SOLUTION"]
@@ -527,6 +770,7 @@ def inspect_lesson_layout(
         warnings.append(
             f"{rel_path}: standalone bold line '**{bp}**' acts as a pseudo-heading; integrate into paragraph prose"
         )
+    warnings.extend(prose_and_code_warnings(body, rel_path))
 
     widget_dict = widgets if isinstance(widgets, dict) else {}
     titled_widgets: list[tuple[str, str]] = []
@@ -551,8 +795,6 @@ def inspect_lesson_layout(
         )
 
     # Card-title echo and pairwise title overlap checks
-    card_title = (card.get("title") or "").strip()
-    card_stems = content_stems(card_title)
     titled_items: list[tuple[str, str]] = []
     for t in content_h2_titles:
         titled_items.append(("##", t))
@@ -563,34 +805,7 @@ def inspect_lesson_layout(
             titled_items.append((f"[!{c['type']}]", c["title"]))
     for wid, wt in titled_widgets:
         titled_items.append((f"widget:{wid}", wt))
-
-    norm_sets: list[tuple[str, str, set[str]]] = []
-    for kind, text in titled_items:
-        nstems = concept_normalized_stems(text, card_stems)
-        extra = nstems - {"<CONCEPT>"}
-        if card_stems and not extra:
-            warnings.append(
-                f"{rel_path}: {kind} title {text!r} merely echoes card title {card_title!r} without adding a distinct subgoal"
-            )
-        norm_sets.append((kind, text, nstems))
-
-    jaccard_cap = limits["max_title_stem_jaccard"]
-    for i in range(len(norm_sets)):
-        k1, t1, s1 = norm_sets[i]
-        if not s1:
-            continue
-        for j in range(i + 1, len(norm_sets)):
-            k2, t2, s2 = norm_sets[j]
-            if not s2:
-                continue
-            union = s1 | s2
-            if not union:
-                continue
-            sim = len(s1 & s2) / len(union)
-            if sim >= jaccard_cap:
-                warnings.append(
-                    f"{rel_path}: repeated/overlapping titles ({int(sim * 100)}% stem overlap >= {int(jaccard_cap * 100)}%): {k1} {t1!r} vs {k2} {t2!r}"
-                )
+    warnings.extend(title_overlap_warnings(card, titled_items, rel_path, limits))
 
     return {
         "errors": errors,
@@ -948,9 +1163,7 @@ def cmd_validate(args: argparse.Namespace, schema: dict[str, Any]) -> int:
                     f"repeated H2 heading {entries[0][1]!r} across {len(entries)} cards (e.g. {sample})"
                 )
 
-    if args.strict:
-        errors.extend(warnings)
-        warnings = []
+    errors, warnings = split_strict(errors, warnings, args.strict)
 
     if args.json:
         print(
@@ -977,7 +1190,7 @@ def cmd_validate(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         if len(errors) > args.max_issues:
             print(f"  ... and {len(errors) - args.max_issues} more errors")
         for w in warnings[: args.max_issues]:
-            print(f"  WARN:  {w}")
+            print(f"  {issue_label(w, False)} {w}")
         if len(warnings) > args.max_issues:
             print(f"  ... and {len(warnings) - args.max_issues} more warnings")
 
@@ -999,6 +1212,182 @@ def resolve_card_entry(
     return None
 
 
+PLAN_SECTION_LINE_RE = re.compile(
+    r"^(?:[-*+]\s+)?##\s+(.+?)(?:\s*(?:\(~?(\d+)\s*w(?:ords?)?\)|[—-]\s*~?(\d+)\s*w(?:ords?)?))?\s*$",
+    re.I,
+)
+
+
+def inspect_lesson_plan(
+    card: dict[str, Any],
+    plan_text: str,
+    rel_path: str,
+    schema: dict[str, Any],
+) -> dict[str, Any]:
+    """Validate a pre-writing lesson plan before prose is drafted."""
+    limits = layout_limits_from(schema)
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    targets: list[str] = []
+    sections: list[tuple[str, int | None]] = []
+    roadblocks: list[str] = []
+    contrast_items: list[str] = []
+    non_case_items: list[str] = []
+
+    mode = ""
+    for raw_line in plan_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        low = line.lower()
+
+        def _capture_inline(prefix_re: str, dest: list[str]) -> bool:
+            m = re.match(prefix_re, line, re.I)
+            if not m:
+                return False
+            rest = m.group(1).strip()
+            if rest:
+                dest.append(rest)
+            return True
+
+        if _capture_inline(r"^(?:can-?do\s+)?targets?\s*:\s*(.*)$", targets):
+            mode = "targets"
+            continue
+        if re.match(r"^(?:sections?|headings?|outline)\s*:\s*$", low):
+            mode = "sections"
+            continue
+        if _capture_inline(r"^roadblocks?\s*:\s*(.*)$", roadblocks):
+            mode = "roadblocks"
+            continue
+        if _capture_inline(
+            r"^(?:contrast|boundary(?:\s+case)?|counter-?example)\s*:\s*(.*)$",
+            contrast_items,
+        ):
+            mode = "contrast"
+            continue
+        if _capture_inline(
+            r"^(?:non-?case|look-?alike(?:\s+non-?case)?)\s*:\s*(.*)$",
+            non_case_items,
+        ):
+            mode = "non_case"
+            continue
+
+        sm = PLAN_SECTION_LINE_RE.match(line)
+        if sm:
+            title = sm.group(1).strip()
+            w_str = sm.group(2) or sm.group(3)
+            sections.append((title, int(w_str) if w_str else None))
+            continue
+
+        item = re.sub(r"^(?:[-*+]|\d+\.)\s+", "", line).strip()
+        if not item:
+            continue
+        if mode == "targets":
+            targets.append(item)
+        elif mode == "roadblocks":
+            roadblocks.append(item)
+        elif mode == "contrast":
+            contrast_items.append(item)
+        elif mode == "non_case":
+            non_case_items.append(item)
+        elif mode == "sections":
+            warnings.append(
+                f"{rel_path}: plan: section line {line!r} should start with '## <Heading> (~<words>w)'"
+            )
+
+    content_titles = [
+        t for t, _ in sections if normalize_heading(t) not in EXEMPT_SHARED_HEADINGS
+    ]
+    if not content_titles:
+        errors.append(
+            f"{rel_path}: plan: no sections found (add '## <Heading> (~<words>w)' lines)"
+        )
+
+    for t in content_titles:
+        if normalize_heading(t) in BANNED_BOILERPLATE_HEADINGS:
+            errors.append(f"{rel_path}: banned boilerplate H2 heading '## {t}'")
+
+    warnings.extend(
+        heading_shape_warnings([("##", t) for t in content_titles], rel_path, limits)
+    )
+    warnings.extend(
+        title_overlap_warnings(
+            card, [("##", t) for t in content_titles], rel_path, limits
+        )
+    )
+
+    budget = word_budget_for(card, schema)
+    planned_words_list = [
+        w
+        for t, w in sections
+        if w is not None and normalize_heading(t) not in EXEMPT_SHARED_HEADINGS
+    ]
+    planned_total = sum(planned_words_list)
+    ref_words = (
+        planned_total
+        if planned_total > 0
+        else (int((budget[0] + budget[1]) / 2) if budget else 1000)
+    )
+    min_sec, max_sec = allowed_section_bounds(ref_words, limits)
+    if content_titles and (
+        len(content_titles) < min_sec or len(content_titles) > max_sec
+    ):
+        warnings.append(
+            f"{rel_path}: content ## section count ({len(content_titles)}) outside length-calibrated range [{min_sec}..{max_sec}] for {ref_words} body words"
+        )
+
+    min_sec_words = (
+        limits["min_section_words_short_foundational"]
+        if (card.get("foundational") and budget and budget[0] < 600)
+        else limits["min_section_words"]
+    )
+    for t, w in sections:
+        if normalize_heading(t) in EXEMPT_SHARED_HEADINGS:
+            continue
+        if w is not None and w < min_sec_words:
+            warnings.append(
+                f"{rel_path}: section '## {t}' is too thin ({w} words < {min_sec_words} minimum)"
+            )
+    if budget and planned_total > 0:
+        if planned_total < budget[0]:
+            warnings.append(
+                f"{rel_path}: body prose under budget ({planned_total} words < {budget[0]} floor for {card.get('role')}/{card.get('depth_tier')})"
+            )
+        upper_cap = int(budget[1] * limits["word_budget_upper_multiplier"])
+        if planned_total > upper_cap:
+            warnings.append(
+                f"{rel_path}: body prose exceeds soft ceiling ({planned_total} words > {upper_cap} max for {card.get('role')}/{card.get('depth_tier')})"
+            )
+
+    if not (1 <= len(targets) <= 3):
+        warnings.append(
+            f"{rel_path}: plan: can-do targets count ({len(targets)}) must be 1..3"
+        )
+    if not (2 <= len(roadblocks) <= 3):
+        warnings.append(
+            f"{rel_path}: plan: roadblocks count ({len(roadblocks)}) must be 2..3"
+        )
+    if not contrast_items:
+        warnings.append(f"{rel_path}: plan: missing contrast/boundary case")
+    if not non_case_items:
+        warnings.append(f"{rel_path}: plan: missing non-case (look-alike)")
+
+    return {
+        "errors": errors,
+        "warnings": warnings,
+        "targets": targets,
+        "sections": [{"title": t, "planned_words": w} for t, w in sections],
+        "content_h2_count": len(content_titles),
+        "allowed_sections": (min_sec, max_sec),
+        "planned_words": planned_total,
+        "budget": budget,
+        "roadblocks": roadblocks,
+        "contrast": contrast_items,
+        "non_case": non_case_items,
+    }
+
+
 def cmd_lint(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     map_dir = Path(args.map_dir).resolve()
     concepts, syntheses, load_errors = load_map(map_dir)
@@ -1012,6 +1401,65 @@ def cmd_lint(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         print(f"error: card '{args.card}' not found in {map_dir}", file=sys.stderr)
         return 2
     path, orig_card, is_synth = resolved
+    rel = str(path.relative_to(map_dir))
+
+    if args.plan:
+        if args.lesson_file:
+            plan_text = Path(args.lesson_file).read_text(encoding="utf-8")
+        elif args.stdin:
+            plan_text = sys.stdin.read()
+        else:
+            print(
+                "error: --plan requires --lesson-file <path> or --stdin",
+                file=sys.stderr,
+            )
+            return 2
+        pinfo = inspect_lesson_plan(orig_card, plan_text, rel, schema)
+        eff_errors, eff_warnings = split_strict(
+            pinfo["errors"], pinfo["warnings"], args.strict
+        )
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "card": args.card,
+                        "mode": "plan",
+                        "planned_words": pinfo["planned_words"],
+                        "word_budget": (
+                            f"{pinfo['budget'][0]}-{pinfo['budget'][1]}"
+                            if pinfo["budget"]
+                            else None
+                        ),
+                        "content_h2_count": pinfo["content_h2_count"],
+                        "allowed_sections": pinfo["allowed_sections"],
+                        "targets": len(pinfo["targets"]),
+                        "roadblocks": len(pinfo["roadblocks"]),
+                        "errors": eff_errors,
+                        "warnings": eff_warnings,
+                        "ok": len(eff_errors) == 0,
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            b_str = (
+                f"{pinfo['budget'][0]}-{pinfo['budget'][1]}w"
+                if pinfo["budget"]
+                else "n/a"
+            )
+            s_rng = f"{pinfo['allowed_sections'][0]}..{pinfo['allowed_sections'][1]}"
+            print(
+                f"lint-plan {args.card}: planned_words={pinfo['planned_words']} (budget {b_str}) | "
+                f"content_h2={pinfo['content_h2_count']} (allowed {s_rng}) | "
+                f"targets={len(pinfo['targets'])} roadblocks={len(pinfo['roadblocks'])} | "
+                f"errors={len(eff_errors)} warnings={len(eff_warnings)}"
+            )
+            for e in eff_errors:
+                print(f"  ERROR: {e}")
+            for w in eff_warnings:
+                print(f"  {issue_label(w, False)} {w}")
+        return 0 if not eff_errors else 1
+
     candidate = dict(orig_card)
 
     if args.lesson_file:
@@ -1056,11 +1504,7 @@ def cmd_lint(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         else None
     )
 
-    eff_errors = list(errors)
-    eff_warnings = list(warnings)
-    if args.strict:
-        eff_errors.extend(eff_warnings)
-        eff_warnings = []
+    eff_errors, eff_warnings = split_strict(errors, warnings, args.strict)
 
     if args.json:
         print(
@@ -1107,7 +1551,7 @@ def cmd_lint(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         for e in eff_errors:
             print(f"  ERROR: {e}")
         for w in eff_warnings:
-            print(f"  WARN:  {w}")
+            print(f"  {issue_label(w, False)} {w}")
 
     return 0 if not eff_errors else 1
 
@@ -1325,23 +1769,91 @@ def compact_meta(card: dict[str, Any], kind: str) -> dict[str, Any]:
     }
 
 
-def cmd_context(args: argparse.Namespace, schema: dict[str, Any]) -> int:
-    map_dir = Path(args.map_dir).resolve()
+def format_prior_attempt(arch: dict[str, Any]) -> list[str]:
+    """Render archived failure rules without quoting verbatim bad headings or prose."""
+    ts = arch.get("archived_at", "unknown")
+    words = arch.get("body_words", 0)
+    budget = arch.get("word_budget")
+    w_str = f"{words}w/{budget}w" if budget else f"{words}w"
+    h2 = arch.get("content_h2_count", 0)
+    vt = arch.get("visual_titles", 0)
+    vt_max = arch.get("max_visual_titles", 0)
+    rc = arch.get("rule_counts")
+    if not isinstance(rc, dict) or not rc:
+        rc = rule_counts(list(arch.get("errors", [])) + list(arch.get("warnings", [])))
+    lines = [
+        f"PRIOR ATTEMPT (archived {ts}, {w_str}, content_h2={h2}, visual_titles={vt}/{vt_max}):"
+    ]
+    for rid, cnt in rc.items():
+        hint = RULE_HINTS.get(rid, "Fix this rule violation.")
+        lines.append(f"  - {rid} (x{cnt}): {hint}")
+    return lines
+
+
+def pick_exemplar(card: dict[str, Any]) -> str:
+    """Choose the single best-matching exemplar file for a card's domain."""
+    bag = " ".join(
+        [
+            str(card.get("domain", "")),
+            " ".join(card.get("tags", [])),
+            " ".join(card.get("lesson_tags", [])),
+        ]
+    ).lower()
+    math_keys = (
+        "arithmetic",
+        "math",
+        "algebra",
+        "calculus",
+        "probability",
+        "statistics",
+        "geometry",
+        "linear-algebra",
+        "math-formula",
+    )
+    framework_keys = (
+        "tensorflow",
+        "pytorch",
+        "jax",
+        "imgui",
+        "react",
+        "vue",
+        "django",
+        "flask",
+        "framework",
+        "library",
+        "api",
+        "code-snippet",
+        "programming",
+        "python",
+        "rust",
+        "javascript",
+        "typescript",
+    )
+    if any(k in bag for k in framework_keys):
+        return "references/exemplars/framework-placeholder.md"
+    if any(k in bag for k in math_keys):
+        return "references/exemplars/math-addition.md"
+    return "references/exemplars/systems-key.md"
+
+
+def build_context_payload(
+    map_dir: Path, card_id: str, depth: int, schema: dict[str, Any]
+) -> tuple[dict[str, Any] | None, int]:
     concepts, syntheses, errors = load_map(map_dir)
     if errors:
         for e in errors:
             print(f"ERROR: {e}", file=sys.stderr)
-        return 1
+        return None, 1
 
-    if args.card_id in concepts:
-        _, target = concepts[args.card_id]
+    if card_id in concepts:
+        _, target = concepts[card_id]
         target_kind = "concept"
-    elif args.card_id in syntheses:
-        _, target = syntheses[args.card_id]
+    elif card_id in syntheses:
+        _, target = syntheses[card_id]
         target_kind = "synthesis"
     else:
-        print(f"error: card '{args.card_id}' not found in {map_dir}", file=sys.stderr)
-        return 2
+        print(f"error: card '{card_id}' not found in {map_dir}", file=sys.stderr)
+        return None, 2
 
     all_cards: dict[str, tuple[str, dict[str, Any]]] = {
         k: ("concept", v[1]) for k, v in concepts.items()
@@ -1350,12 +1862,12 @@ def cmd_context(args: argparse.Namespace, schema: dict[str, Any]) -> int:
 
     neighbors: dict[str, dict[str, Any]] = {}
     unmaterialized: set[str] = set()
-    frontier = deque([(args.card_id, 0)])
-    seen = {args.card_id}
+    frontier = deque([(card_id, 0)])
+    seen = {card_id}
 
     while frontier:
         cur_id, d = frontier.popleft()
-        if d >= args.depth:
+        if d >= depth:
             continue
         _, cur = all_cards[cur_id]
         for ref in (
@@ -1387,6 +1899,22 @@ def cmd_context(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         sec_hint = "2-5"
         vt_hint = "3-12"
 
+    arch = latest_archive_for(map_dir, card_id)
+    prior_summary = None
+    if arch:
+        rc = arch.get("rule_counts") or rule_counts(
+            list(arch.get("errors", [])) + list(arch.get("warnings", []))
+        )
+        prior_summary = {
+            "archived_at": arch.get("archived_at"),
+            "body_words": arch.get("body_words", 0),
+            "word_budget": arch.get("word_budget"),
+            "content_h2_count": arch.get("content_h2_count", 0),
+            "visual_titles": arch.get("visual_titles", 0),
+            "max_visual_titles": arch.get("max_visual_titles", 0),
+            "rule_counts": rc,
+        }
+
     payload = {
         "target": {
             **{k: target.get(k) for k in schema["card_field_order"] if k != "lesson"},
@@ -1400,38 +1928,98 @@ def cmd_context(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             "content_h2_range": sec_hint,
             "max_visual_titles_range": vt_hint,
             "interactive_quiz": "interactive-quiz" in target.get("lesson_tags", []),
+            "exemplar": pick_exemplar(target),
         },
         "neighbors": neighbors,
         "unmaterialized_prerequisites": sorted(unmaterialized),
+        "prior_attempt": prior_summary,
     }
+    return payload, 0
+
+
+def format_context_lines(payload: dict[str, Any]) -> list[str]:
+    t = payload["target"]
+    lines = [
+        f"TARGET [{t['kind']}]: {t['id']} — {t['title']}",
+        f"  domain={t['domain']} role={t['role']} tier={t['depth_tier']} "
+        f"status={t['status']} foundational={t['foundational']} budget={t['word_budget']}w "
+        f"content_h2={t['content_h2_range']} max_titles={t['max_visual_titles_range']} quiz={t['interactive_quiz']}",
+        f"  description: {t['description']}",
+        f"  tags: {', '.join(t['tags'])}",
+        f"  lesson_tags: {', '.join(t['lesson_tags'])}",
+        f"  prerequisites: {', '.join(t['prerequisites']) or '(none)'}",
+        f"  composed_of: {', '.join(t['composed_of']) or '(none)'}",
+        f"  related: {', '.join(t['related']) or '(none)'}",
+        "  arc: pre-flight 1-3 can-do targets -> Orient -> Work (2-3 flagged roadblocks in prose) -> Generalize (contrasting case) -> Transfer (2 fresh contexts + non-case) -> ## References",
+    ]
+    if payload["unmaterialized_prerequisites"]:
+        lines.append(
+            f"  unmaterialized_prereqs: {', '.join(payload['unmaterialized_prerequisites'])}"
+        )
+    if payload["neighbors"]:
+        lines.append("NEIGHBORS (metadata only):")
+        for nid, nm in sorted(payload["neighbors"].items()):
+            lines.append(
+                f"  - {nid} [{nm['role']}, {nm['status']}]: {nm['description']}"
+            )
+    if payload.get("prior_attempt"):
+        lines.extend(format_prior_attempt(payload["prior_attempt"]))
+    return lines
+
+
+def cmd_context(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    map_dir = Path(args.map_dir).resolve()
+    payload, rc = build_context_payload(map_dir, args.card_id, args.depth, schema)
+    if rc != 0 or payload is None:
+        return rc
 
     if args.format == "json":
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
-        t = payload["target"]
-        print(f"TARGET [{t['kind']}]: {t['id']} — {t['title']}")
-        print(
-            f"  domain={t['domain']} role={t['role']} tier={t['depth_tier']} "
-            f"status={t['status']} foundational={t['foundational']} budget={t['word_budget']}w "
-            f"content_h2={t['content_h2_range']} max_titles={t['max_visual_titles_range']} quiz={t['interactive_quiz']}"
-        )
-        print(f"  description: {t['description']}")
-        print(f"  tags: {', '.join(t['tags'])}")
-        print(f"  lesson_tags: {', '.join(t['lesson_tags'])}")
-        print(f"  prerequisites: {', '.join(t['prerequisites']) or '(none)'}")
-        print(f"  composed_of: {', '.join(t['composed_of']) or '(none)'}")
-        print(f"  related: {', '.join(t['related']) or '(none)'}")
-        print(
-            "  arc: pre-flight 1-3 can-do targets -> Orient -> Work (2-3 flagged roadblocks in prose) -> Generalize (contrasting case) -> Transfer (2 fresh contexts + non-case) -> ## References"
-        )
-        if payload["unmaterialized_prerequisites"]:
-            print(
-                f"  unmaterialized_prereqs: {', '.join(payload['unmaterialized_prerequisites'])}"
-            )
-        if neighbors:
-            print("NEIGHBORS (metadata only):")
-            for nid, nm in sorted(neighbors.items()):
-                print(f"  - {nid} [{nm['role']}, {nm['status']}]: {nm['description']}")
+        print("\n".join(format_context_lines(payload)))
+    return 0
+
+
+def cmd_brief(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    map_dir = Path(args.map_dir).resolve()
+    payload, rc = build_context_payload(map_dir, args.card_id, args.depth, schema)
+    if rc != 0 or payload is None:
+        return rc
+
+    t = payload["target"]
+    exemplar = t["exemplar"]
+    map_arg = args.map_dir
+    cid = t["id"]
+    synth_flag = " --synthesis" if t["kind"] == "synthesis" else ""
+
+    lines = [
+        f"# Writer Brief: {cid} ({map_dir.name})",
+        "",
+        *format_context_lines(payload),
+        "",
+        f"EXEMPLAR (read this single file first to match rhythm): {exemplar}",
+        "",
+        "WRITING RULES (do not load SKILL.md or /personal-prose):",
+        "- Start directly at Section 1 '## <Heading>'; end with '## References' (visible URLs or neutral lookup keywords).",
+        "- Follow Orient -> Work -> Generalize -> Transfer across the allowed content_h2 count (>=220w and >=2 prose paragraphs per section).",
+        "- Every heading <=8 words, one idea, zero ': ' or ' — ' double titles, zero boilerplate labels, zero bare card-title echoes, <60% stem overlap.",
+        "- Work traces run in flowing prose through 2-3 realistic roadblocks, flagged and repaired immediately with exact values.",
+        "- Generalize pairs formal rules/API contract with a concrete contrasting boundary case; Transfer uses 2 varied fresh contexts + 1 look-alike non-case.",
+        "- Callouts optional and sparse (0-2 default, >=40w); no ####+ headings; no standalone bold pseudo-headings; no slop phrases ('In this section', 'delve', 'It is not X, it is Y').",
+        "- Visible-state code rule: use literal values, show state after each changing line via inline comment or output block, and name the surprising interaction in prose:",
+        "    # Bad (hides state):   a = [1, 2]; b = [3]; a.append(b)",
+        "    # Good (shows state):  a = [1, 2]; b = [3]; a.append(b)  # a == [1, 2, [3]] (nested, not extended); b.append(4)  # a == [1, 2, [3, 4]] (aliased)",
+        "- Link only to declared prerequisites, related ids, or existing cards via [[card-id]].",
+        "",
+        "WORKFLOW:",
+        f"1. Draft a short plan (Targets, Sections with ~word targets, Roadblocks, Contrast, Non-case) and verify it:",
+        f"   python3 scripts/cmap.py lint {map_arg} --card {cid} --plan --stdin --strict",
+        f"2. Read {exemplar}.",
+        f"3. Write the lesson Markdown to a temporary file and commit it through the validator:",
+        f"   python3 scripts/cmap.py write {map_arg} {cid}{synth_flag} --lesson-file <tmp.md> --strict",
+        "4. Reply with one line: card id, body word count, and any REVIEW/WARN lines.",
+    ]
+    print("\n".join(lines))
     return 0
 
 
@@ -1508,6 +2096,8 @@ def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     ordered = topo_order(cards, subset)
     selected: list[str] = []
     layout_counts: dict[str, tuple[int, int]] = {}
+    rule_hist: Counter[str] = Counter()
+    review_only_count = 0
     for cid in ordered:
         c = cards[cid]
         if args.mode == "skeleton" and c.get("status") == "skeleton":
@@ -1517,7 +2107,10 @@ def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             w = len(lesson_body(c.get("lesson", "")).split())
             if b and w < b[0]:
                 selected.append(cid)
-        elif args.mode == "layout" and c.get("status") in ("generated", "edited"):
+        elif args.mode in ("layout", "review") and c.get("status") in (
+            "generated",
+            "edited",
+        ):
             rel = str(paths[cid].relative_to(map_dir))
             c_err, c_warn, _ = validate_single_card(
                 cid,
@@ -1528,9 +2121,22 @@ def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
                 all_concept_ids,
                 all_synthesis_ids,
             )
-            if c_err or c_warn:
-                selected.append(cid)
-                layout_counts[cid] = (len(c_err), len(c_warn))
+            if args.mode == "layout":
+                if needs_rewrite(c_err, c_warn):
+                    selected.append(cid)
+                    layout_counts[cid] = (len(c_err), len(c_warn))
+                    for msg in c_err + c_warn:
+                        rule_hist[issue_rule(msg)[0]] += 1
+                elif any(is_length_issue(w) for w in c_warn):
+                    review_only_count += 1
+            else:  # review
+                if not needs_rewrite(c_err, c_warn) and any(
+                    is_length_issue(w) for w in c_warn
+                ):
+                    selected.append(cid)
+                    layout_counts[cid] = (0, len(c_warn))
+                    for msg in c_warn:
+                        rule_hist[issue_rule(msg)[0]] += 1
         elif args.mode == "all":
             selected.append(cid)
 
@@ -1546,6 +2152,17 @@ def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         f"queue {map_dir.name}: concepts={len(concepts)} syntheses={len(syntheses)} "
         f"statuses={dict(statuses)} unmaterialized_prereqs={len(unmaterialized)}"
     )
+    if args.by_rule:
+        print(f"rule breakdown ({args.mode}, {len(selected)} matching card(s)):")
+        for rid, cnt in rule_hist.most_common():
+            hint = RULE_HINTS.get(rid, "")
+            print(f"  {cnt:4d}  {rid:<24s} {hint}")
+        if review_only_count:
+            print(
+                f"  (plus {review_only_count} length-only review card(s); run --mode review to list)"
+            )
+        return 0
+
     print(f"matching ({args.mode}, bottom-up topological order): {len(selected)}")
     for cid in selected[: args.limit]:
         c = cards[cid]
@@ -1561,6 +2178,10 @@ def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         print(f"  - {cid} [{kind}, {c.get('role')}, {c.get('status')}{extra}]")
     if len(selected) > args.limit:
         print(f"  ... ({len(selected) - args.limit} more)")
+    if review_only_count:
+        print(
+            f"length-only review candidates: {review_only_count} (run --mode review to inspect)"
+        )
     return 0
 
 
@@ -1813,6 +2434,180 @@ def cmd_scaffold_batch(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     return cmd_validate(val_ns, schema)
 
 
+def archive_dir_for(map_dir: Path, card_id: str) -> Path:
+    return map_dir / ".archive" / card_id
+
+
+def archive_card(
+    map_dir: Path,
+    card_id: str,
+    card: dict[str, Any],
+    info: dict[str, Any] | None,
+    errors: list[str],
+    warnings: list[str],
+    *,
+    dry_run: bool = False,
+) -> Path:
+    now = datetime.now(timezone.utc)
+    stamp = now.strftime("%Y%m%dT%H%M%SZ")
+    adir = archive_dir_for(map_dir, card_id)
+    out_path = adir / f"{stamp}.json"
+    suffix = 1
+    while out_path.exists():
+        out_path = adir / f"{stamp}-{suffix}.json"
+        suffix += 1
+    payload: dict[str, Any] = {
+        "card_id": card_id,
+        "archived_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "status": card.get("status"),
+        "body_words": info["body_words"] if info else 0,
+        "word_budget": (
+            f"{info['budget'][0]}-{info['budget'][1]}"
+            if info and info["budget"]
+            else None
+        ),
+        "content_h2_count": info["content_h2_count"] if info else 0,
+        "visual_titles": info["visual_titles"] if info else 0,
+        "max_visual_titles": info["max_visual_titles"] if info else 0,
+        "errors": list(errors),
+        "warnings": list(warnings),
+        "rule_counts": rule_counts(list(errors) + list(warnings)),
+        "lesson": card.get("lesson", ""),
+    }
+    if card.get("widgets"):
+        payload["widgets"] = card["widgets"]
+    if not dry_run:
+        adir.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(dump_json(payload), encoding="utf-8")
+    return out_path
+
+
+def latest_archive_for(map_dir: Path, card_id: str) -> dict[str, Any] | None:
+    adir = archive_dir_for(map_dir, card_id)
+    if not adir.is_dir():
+        return None
+    files = sorted(adir.glob("*.json"))
+    if not files:
+        return None
+    try:
+        return json.loads(files[-1].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def cmd_reset(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    map_dir = Path(args.map_dir).resolve()
+    if not args.card_ids and not args.failing and not args.all:
+        print(
+            "error: specify card id(s), --failing, or --all",
+            file=sys.stderr,
+        )
+        return 2
+    if args.failing and args.all:
+        print("error: --failing and --all are mutually exclusive", file=sys.stderr)
+        return 2
+
+    concepts, syntheses, load_errors = load_map(map_dir)
+    if load_errors:
+        for e in load_errors:
+            print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+    all_concept_ids = set(concepts.keys())
+    all_synthesis_ids = set(syntheses.keys())
+
+    candidates: list[tuple[str, Path, dict[str, Any], bool]] = []
+    if args.card_ids:
+        for cid in args.card_ids:
+            resolved = resolve_card_entry(map_dir, cid, concepts, syntheses)
+            if not resolved:
+                print(f"error: card '{cid}' not found in {map_dir}", file=sys.stderr)
+                return 2
+            p, d, is_s = resolved
+            candidates.append((cid, p, d, is_s))
+    else:
+        for cid, (p, d) in sorted(concepts.items()):
+            candidates.append((cid, p, d, False))
+        for cid, (p, d) in sorted(syntheses.items()):
+            candidates.append((cid, p, d, True))
+
+    reset_done: list[tuple[str, str, int, int]] = []
+    skipped_edited: list[str] = []
+    skipped_skeleton: list[str] = []
+    review_only: list[tuple[str, int, str]] = []
+
+    for cid, path, card, is_synth in candidates:
+        status = card.get("status")
+        lesson = card.get("lesson", "")
+        widgets = card.get("widgets") if isinstance(card.get("widgets"), dict) else {}
+        if status == "skeleton" and not lesson.strip() and not widgets:
+            if args.card_ids:
+                skipped_skeleton.append(cid)
+            continue
+
+        rel = str(path.relative_to(map_dir))
+        c_err, c_warn, _ = validate_single_card(
+            cid, card, rel, is_synth, schema, all_concept_ids, all_synthesis_ids
+        )
+        info = (
+            inspect_lesson_layout(card, lesson, widgets, rel, schema)
+            if lesson.strip()
+            else None
+        )
+
+        if args.failing:
+            if not needs_rewrite(c_err, c_warn):
+                if any(is_length_issue(w) for w in c_warn):
+                    b = info["budget"] if info else None
+                    b_str = f"{b[0]}-{b[1]}w" if b else "n/a"
+                    review_only.append((cid, info["body_words"] if info else 0, b_str))
+                continue
+
+        if status == "edited" and not args.force:
+            skipped_edited.append(cid)
+            continue
+
+        arch_path = archive_card(
+            map_dir, cid, card, info, c_err, c_warn, dry_run=args.dry_run
+        )
+        if not args.dry_run:
+            skeleton = dict(card)
+            skeleton["status"] = "skeleton"
+            skeleton["lesson"] = ""
+            skeleton.pop("widgets", None)
+            ordered = ordered_card(skeleton, schema["card_field_order"])
+            path.write_text(dump_json(ordered), encoding="utf-8")
+
+        rel_arch = str(arch_path.relative_to(map_dir))
+        reset_done.append((cid, rel_arch, len(c_err), len(c_warn)))
+
+    tag = "[dry-run] " if args.dry_run else ""
+    print(
+        f"{tag}reset {map_dir.name}: reset={len(reset_done)} "
+        f"skipped_edited={len(skipped_edited)} review_only={len(review_only)}"
+    )
+    for cid, rel_arch, ec, wc in reset_done[: args.limit]:
+        print(f"  - {cid} -> {rel_arch} (err={ec} warn={wc})")
+    if len(reset_done) > args.limit:
+        print(f"  ... ({len(reset_done) - args.limit} more)")
+    if skipped_edited:
+        print(
+            f"  skipped status=edited ({len(skipped_edited)}; pass --force to include): "
+            f"{', '.join(skipped_edited[:15])}"
+        )
+    if skipped_skeleton:
+        print(f"  already skeleton: {', '.join(skipped_skeleton[:15])}")
+    if review_only:
+        print(
+            f"REVIEW REPORT (length-only warnings, not reset; {len(review_only)} card(s)):"
+        )
+        for cid, words, b_str in review_only[: args.limit]:
+            print(f"  - {cid}: {words}w (budget {b_str})")
+        if len(review_only) > args.limit:
+            print(f"  ... ({len(review_only) - args.limit} more)")
+    return 0
+
+
 def cmd_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     map_dir = Path(args.map_dir).resolve()
     concepts, syntheses, load_errors = load_map(map_dir)
@@ -1879,11 +2674,7 @@ def cmd_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         set(concepts.keys()),
         set(syntheses.keys()),
     )
-    eff_errors = list(errors)
-    eff_warnings = list(warnings)
-    if args.strict:
-        eff_errors.extend(eff_warnings)
-        eff_warnings = []
+    eff_errors, eff_warnings = split_strict(errors, warnings, args.strict)
 
     if eff_errors:
         print(
@@ -1894,7 +2685,7 @@ def cmd_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         for e in eff_errors[:25]:
             print(f"  ERROR: {e}", file=sys.stderr)
         for w in eff_warnings[:25]:
-            print(f"  WARN:  {w}", file=sys.stderr)
+            print(f"  {issue_label(w, False)} {w}", file=sys.stderr)
         return 1
 
     wdict = ordered.get("widgets") if isinstance(ordered.get("widgets"), dict) else {}
@@ -1907,7 +2698,7 @@ def cmd_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             f"warnings={len(eff_warnings)})"
         )
         for w in eff_warnings[:20]:
-            print(f"  WARN:  {w}")
+            print(f"  {issue_label(w, False)} {w}")
         return 0
 
     card_path.write_text(dump_json(ordered), encoding="utf-8")
@@ -1917,7 +2708,7 @@ def cmd_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         f"warnings={len(eff_warnings)}"
     )
     for w in eff_warnings[:20]:
-        print(f"  WARN:  {w}")
+        print(f"  {issue_label(w, False)} {w}")
     return 0
 
 
@@ -1956,6 +2747,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_lint.add_argument(
         "--widgets-file", help="Optional candidate JSON file defining widgets object"
+    )
+    p_lint.add_argument(
+        "--plan",
+        action="store_true",
+        help="Lint a pre-writing lesson plan (targets, headings, roadblocks, contrast, non-case) instead of full prose",
     )
     p_lint.add_argument(
         "--strict",
@@ -2009,9 +2805,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_q.add_argument(
         "--mode",
-        choices=("skeleton", "under-budget", "layout", "unmaterialized", "all"),
+        choices=(
+            "skeleton",
+            "under-budget",
+            "layout",
+            "review",
+            "unmaterialized",
+            "all",
+        ),
         default="skeleton",
-        help="Queue filter mode ('layout' lists cards failing current layout/pedagogy rules)",
+        help="Queue filter mode ('layout' lists cards needing rewrite; 'review' lists length-only warnings)",
+    )
+    p_q.add_argument(
+        "--by-rule",
+        action="store_true",
+        help="Print a failure frequency table grouped by rule id",
     )
     p_q.add_argument("--limit", type=int, default=25, help="Max items printed")
 
@@ -2129,6 +2937,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Validate candidate write without modifying files on disk",
     )
 
+    p_rst = sub.add_parser(
+        "reset",
+        help="Archive failing or selected lessons into .archive/ and revert cards to skeletons",
+    )
+    p_rst.add_argument("map_dir", help="Path to <domain>-concept-map directory")
+    p_rst.add_argument("card_ids", nargs="*", help="Specific card ids to reset")
+    p_rst.add_argument(
+        "--failing",
+        action="store_true",
+        help="Reset cards failing layout/schema rules (length-only cards are reported, not reset)",
+    )
+    p_rst.add_argument(
+        "--all",
+        action="store_true",
+        help="Reset all populated cards in the map",
+    )
+    p_rst.add_argument(
+        "--force",
+        action="store_true",
+        help="Also reset cards with status=edited",
+    )
+    p_rst.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report what would be archived and reset without modifying files",
+    )
+    p_rst.add_argument("--limit", type=int, default=40, help="Max rows printed")
+
+    p_br = sub.add_parser(
+        "brief",
+        help="Emit a self-contained single-card writer prompt for a fresh subagent",
+    )
+    p_br.add_argument("map_dir", help="Path to <domain>-concept-map directory")
+    p_br.add_argument("card_id", help="Target card id")
+    p_br.add_argument(
+        "--depth", type=int, default=1, help="Neighbor hop depth (default: 1)"
+    )
+
     return p
 
 
@@ -2148,6 +2994,8 @@ def main(argv: list[str] | None = None) -> int:
         "scaffold-batch": cmd_scaffold_batch,
         "extract": cmd_extract,
         "write": cmd_write,
+        "reset": cmd_reset,
+        "brief": cmd_brief,
     }
     return dispatch[args.cmd](args, schema)
 
