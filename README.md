@@ -76,7 +76,11 @@ python3 scripts/cmap.py scaffold <domain>-concept-map <id> [--synthesis] ...
 python3 scripts/cmap.py scaffold-batch <domain>-concept-map --from cards.tsv --domain <domain> --tier <tier>
 python3 scripts/cmap.py extract <domain>-concept-map <id> -o lesson.md
 python3 scripts/cmap.py write <domain>-concept-map <id> --lesson-file lesson.md [--strict] [--dry-run]
+python3 scripts/cmap.py delete <domain>-concept-map concepts/<id>.json --lessons --dry-run
+python3 scripts/cmap.py delete <domain>-concept-map <id> --cards --dry-run
 ```
+
+For a rewrite, extract and edit the lesson, then use `write` to validate and replace it (`--force` is required for cards marked `edited`). `delete --lessons` removes lesson/widgets while retaining card metadata; `delete --cards` removes the card file and updates the index. Deletions preview exact targets by default and require `--yes` to apply. Card deletion blocks inbound references unless `--prune-references` is explicitly requested. Unlike `reset`, deletion is permanent and does not archive content.
 
 ## Output Layout
 
@@ -147,7 +151,7 @@ Every card in `concepts/<id>.json` follows the exact 15-key schema defined in [r
 .
 ├── SKILL.md                   # Skill definition and three-mode execution workflow
 ├── scripts/
-│   └── cmap.py                # Zero-dependency Python CLI (validate, lint, outline, sync, context, queue, scaffold, scaffold-batch, extract, write)
+│   └── cmap.py                # Zero-dependency Python CLI (validate, lint, outline, sync, context, queue, scaffold, scaffold-batch, extract, write, delete, reset)
 ├── references/
 │   ├── schema.json            # Canonical 15-key JSON schema, synthesis contract, enums, layout_limits, and examples
 │   ├── lesson-pedagogy.md     # Mode B Orient->Work->Generalize->Transfer arc, title economy, domain adapter, and widgets

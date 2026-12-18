@@ -12,6 +12,7 @@ Commands:
   scaffold-batch  Create or update many skeleton cards at once from compact TSV or JSONL/JSON.
   extract         Export a card's Markdown lesson (and optional widgets JSON) for editing.
   write           Validate first, then safely inject Markdown lesson (and optional widgets) into a card.
+  delete          Permanently clear selected lessons or delete selected cards.
   reset           Archive failing or selected lessons and revert cards to valid skeletons.
   brief           Emit a self-contained single-card writer prompt for a fresh subagent.
 """
@@ -122,8 +123,10 @@ ISSUE_RULES: list[tuple[str, str, re.Pattern[str]]] = [
         ("title-overlap", "titles", r"repeated/overlapping titles"),
         ("repeated-h2-across-cards", "titles", r"repeated H2 heading"),
         ("wikilink", "links", r"wikilink \[\["),
+        ("undefined-term", "terms", r"undefined term"),
         ("prose-slop", "prose", r"slop phrase"),
         ("code-state", "prose", r"shows no resulting state"),
+        ("plan-terms", "plan", r"plan: terms"),
         ("plan-targets", "plan", r"plan: can-do targets"),
         ("plan-roadblocks", "plan", r"plan: roadblocks"),
         ("plan-contrast", "plan", r"plan: missing (?:contrast|non-case)"),
@@ -156,8 +159,10 @@ RULE_HINTS: dict[str, str] = {
     "title-overlap": "Headings repeated each other's wording; vary them by naming each section's job.",
     "repeated-h2-across-cards": "Headings were copied across cards; write concept-specific headings.",
     "wikilink": "Wikilinks pointed at unknown ids; link only to declared prerequisites, related cards, or existing cards.",
+    "undefined-term": "A map term outside the prerequisite closure appeared without a plain-language first-use definition; define it on first use, add it to prerequisites, or avoid it.",
     "prose-slop": "Prose used filler phrases; open on the concrete point and state claims plainly.",
     "code-state": "Code blocks hid their resulting state; show values after each changing line with inline comments or an output block.",
+    "plan-terms": "The plan omitted or malformed its Terms list; write 'Terms: none' or pair each new non-prior term with a plain-language gloss ('term: gloss').",
     "schema": "Card failed schema checks; fix the reported fields.",
     "widgets": "Widget markers and the widgets object disagreed; keep them in sync.",
 }
@@ -297,6 +302,192 @@ def normalize_heading(text: str) -> str:
 
 def strip_code_fences(text: str) -> str:
     return FENCE_RE.sub("\n[CODE_BLOCK]\n", text)
+
+
+def cards_by_id_from(
+    concepts: dict[str, tuple[Path, dict[str, Any]]],
+    syntheses: dict[str, tuple[Path, dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    cards: dict[str, dict[str, Any]] = {k: v[1] for k, v in concepts.items()}
+    cards.update({k: v[1] for k, v in syntheses.items()})
+    return cards
+
+
+def prerequisite_closure(
+    card_id: str, cards_by_id: dict[str, dict[str, Any]]
+) -> set[str]:
+    """All transitive prerequisites of card_id (excluding card_id itself)."""
+    seen: set[str] = set()
+    stack = list(cards_by_id.get(card_id, {}).get("prerequisites", []))
+    while stack:
+        pid = stack.pop()
+        if pid == card_id or pid in seen:
+            continue
+        seen.add(pid)
+        parent = cards_by_id.get(pid)
+        if parent:
+            stack.extend(parent.get("prerequisites", []))
+    return seen
+
+
+def term_title_variants(card: dict[str, Any]) -> list[str]:
+    """Canonical title plus parenthetical aliases (for example 'Policy Network (Actor)')."""
+    title = str(card.get("title") or "").strip()
+    if not title:
+        return []
+    aliases = re.findall(r"\(([^()]+)\)", title)
+    base = re.sub(r"\s*\([^()]*\)", "", title).strip()
+    candidates = [base, *aliases]
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in candidates:
+        cleaned = re.sub(r"\s+", " ", raw).strip(" ,")
+        norm = cleaned.lower()
+        if len(re.sub(r"[^a-z0-9]", "", norm)) < 3:
+            continue
+        if norm not in seen:
+            seen.add(norm)
+            out.append(cleaned)
+    return out
+
+
+def term_match_pattern(raw_term: str) -> str | None:
+    tokens = re.findall(r"[a-z0-9]+", raw_term.lower())
+    if not tokens:
+        return None
+    parts: list[str] = []
+    for idx, tok in enumerate(tokens):
+        if idx == len(tokens) - 1:
+            if tok.endswith("y") and len(tok) > 1:
+                parts.append(re.escape(tok[:-1]) + r"(?:y|ies)")
+            elif tok.endswith("s"):
+                parts.append(re.escape(tok) + r"(?:es)?")
+            else:
+                parts.append(re.escape(tok) + r"(?:s|es)?")
+        else:
+            parts.append(re.escape(tok))
+    return (
+        r"(?<![a-z0-9-])"
+        + r"[\s-]+".join(parts)
+        + r"(?![a-z0-9-])"
+    )
+
+
+def build_term_lexicon(
+    cards_by_id: dict[str, dict[str, Any]],
+    exclude_card_id: str,
+    allowed_card_ids: set[str],
+) -> list[tuple[str, str, str]]:
+    """Return (card_id, raw_variant, regex_pattern) for all map terms not defined prior."""
+    lexicon: list[tuple[str, str, str]] = []
+    for cid, card in sorted(cards_by_id.items()):
+        if cid == exclude_card_id or cid in allowed_card_ids:
+            continue
+        for raw in term_title_variants(card):
+            pat = term_match_pattern(raw)
+            if pat:
+                lexicon.append((cid, raw, pat))
+    return lexicon
+
+
+SENTENCE_BOUNDARY_RE = re.compile(r"(?:(?<=[.!?])\s+|\n+)")
+
+
+def sentence_around(text: str, pos: int) -> str:
+    start = 0
+    for m in SENTENCE_BOUNDARY_RE.finditer(text[:pos]):
+        start = m.end()
+    m = SENTENCE_BOUNDARY_RE.search(text, pos)
+    end = m.start() if m else len(text)
+    return text[start:end]
+
+
+def locally_defined(sentence: str, raw_term: str) -> bool:
+    """Heuristic: is the term given a plain-language definition in this sentence?"""
+    tpat = term_match_pattern(raw_term)
+    if not tpat:
+        return False
+    s = sentence.lower()
+    patterns = (
+        rf"{tpat}\s+(?:is|are|was|were|means|refers to|denotes|describes|represents|measures|signals|expresses|stands for|captures|tracks|counts|records|gives|holds|names)\b",
+        rf"{tpat}\s*(?:\([^)]{{2,}}\)|—|–|\s-\s|,\s*(?:a|an|the|meaning|which|or|i\.e\.)\b)",
+        rf"{tpat}\s*:\s+\S",
+        rf"\b(?:call(?:ed|s)?|define[ds]?|name[ds]?|term(?:ed)?|known as|referred to as)\b[^.!?\n]{{0,80}}{tpat}",
+        rf"\(\s*(?:a|an|the)\s+{tpat}\s*\)",
+    )
+    return any(re.search(p, s) for p in patterns)
+
+
+WIKILINK_FULL_RE = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
+
+
+def wikilink_visible_text(text: str) -> str:
+    """Replace wikilinks with their visible label so hidden targets are not scanned."""
+    def repl(m: re.Match[str]) -> str:
+        label = (m.group(2) or "").strip()
+        if label:
+            return label
+        return m.group(1).replace("-", " ")
+
+    return WIKILINK_FULL_RE.sub(repl, text)
+
+
+def find_undefined_terms(
+    card: dict[str, Any],
+    cards_by_id: dict[str, dict[str, Any]],
+) -> list[dict[str, str]]:
+    """Find map-card terms used in description/lesson without prior definition."""
+    card_id = str(card.get("id") or "")
+    if not cards_by_id:
+        return []
+    allowed = prerequisite_closure(card_id, cards_by_id)
+    lexicon = build_term_lexicon(cards_by_id, card_id, allowed)
+    if not lexicon:
+        return []
+
+    desc = wikilink_visible_text(str(card.get("description") or ""))
+    lesson = str(card.get("lesson") or "")
+    body = (
+        wikilink_visible_text(strip_code_fences(lesson_body(lesson)))
+        if lesson
+        else ""
+    )
+
+    def first_occurrences(segment: str) -> dict[str, tuple[int, str]]:
+        found: dict[str, tuple[int, str]] = {}
+        if not segment:
+            return found
+        for cid, raw, pat in lexicon:
+            m = re.search(pat, segment, re.I)
+            if not m:
+                continue
+            prev = found.get(cid)
+            if prev is None or m.start() < prev[0]:
+                found[cid] = (m.start(), raw)
+        return found
+
+    hits: list[dict[str, str]] = []
+    defined_in_desc: set[str] = set()
+    for cid, (pos, raw) in sorted(
+        first_occurrences(desc).items(), key=lambda kv: kv[1][0]
+    ):
+        if locally_defined(sentence_around(desc, pos), raw):
+            defined_in_desc.add(cid)
+        else:
+            hits.append(
+                {"card_id": cid, "term": raw, "where": "description"}
+            )
+
+    for cid, (pos, raw) in sorted(
+        first_occurrences(body).items(), key=lambda kv: kv[1][0]
+    ):
+        if cid in defined_in_desc:
+            continue
+        if locally_defined(sentence_around(body, pos), raw):
+            continue
+        hits.append({"card_id": cid, "term": raw, "where": "lesson"})
+
+    return hits
 
 
 def stem_token(tok: str) -> str:
@@ -870,6 +1061,7 @@ def validate_single_card(
     schema: dict[str, Any],
     all_concept_ids: set[str],
     all_synthesis_ids: set[str],
+    cards_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[str], list[str], list[tuple[str, str]]]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -1067,6 +1259,14 @@ def validate_single_card(
                         f"{rel_path}: wikilink [[{link}]] does not match any card or declared prerequisite/related id"
                     )
 
+    if cards_by_id:
+        for hit in find_undefined_terms(card, cards_by_id):
+            warnings.append(
+                f"{rel_path}: {hit['where']}: undefined term '{hit['term']}' "
+                f"(card '{hit['card_id']}' is not in prerequisite closure and has no plain-language definition at first use); "
+                "define it on first use, add it to prerequisites, or avoid it"
+            )
+
     return errors, warnings, content_headings
 
 
@@ -1135,11 +1335,19 @@ def cmd_validate(args: argparse.Namespace, schema: dict[str, Any]) -> int:
 
     titles_seen: dict[str, list[str]] = defaultdict(list)
     h2_seen: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    cards_by_id = cards_by_id_from(concepts, syntheses)
 
     for stem, path, card, is_synth in targets:
         rel = str(path.relative_to(map_dir))
         c_err, c_warn, headings = validate_single_card(
-            stem, card, rel, is_synth, schema, all_concept_ids, all_synthesis_ids
+            stem,
+            card,
+            rel,
+            is_synth,
+            schema,
+            all_concept_ids,
+            all_synthesis_ids,
+            cards_by_id,
         )
         errors.extend(c_err)
         warnings.extend(c_warn)
@@ -1231,6 +1439,8 @@ def inspect_lesson_plan(
 
     targets: list[str] = []
     sections: list[tuple[str, int | None]] = []
+    terms_items: list[str] = []
+    has_terms_header = False
     roadblocks: list[str] = []
     contrast_items: list[str] = []
     non_case_items: list[str] = []
@@ -1251,6 +1461,13 @@ def inspect_lesson_plan(
                 dest.append(rest)
             return True
 
+        if _capture_inline(
+            r"^(?:new\s+)?terms?(?:\s+to\s+define(?:\s+on\s+first\s+use)?)?\s*:\s*(.*)$",
+            terms_items,
+        ):
+            has_terms_header = True
+            mode = "terms"
+            continue
         if _capture_inline(r"^(?:can-?do\s+)?targets?\s*:\s*(.*)$", targets):
             mode = "targets"
             continue
@@ -1285,6 +1502,8 @@ def inspect_lesson_plan(
             continue
         if mode == "targets":
             targets.append(item)
+        elif mode == "terms":
+            terms_items.append(item)
         elif mode == "roadblocks":
             roadblocks.append(item)
         elif mode == "contrast":
@@ -1360,6 +1579,36 @@ def inspect_lesson_plan(
                 f"{rel_path}: body prose exceeds soft ceiling ({planned_total} words > {upper_cap} max for {card.get('role')}/{card.get('depth_tier')})"
             )
 
+    no_terms_markers = {
+        "none",
+        "none.",
+        "n/a",
+        "na",
+        "no new terms",
+        "no new terms.",
+        "none - only pre-defined terms",
+        "none — only pre-defined terms",
+        "none (only pre-defined terms)",
+        "none (only predefined terms)",
+    }
+    meaningful_terms: list[str] = []
+    for raw_term_item in terms_items:
+        cleaned = re.sub(r"^(?:[-*+]|\d+\.)\s+", "", raw_term_item).strip()
+        if not cleaned or normalize_heading(cleaned) in no_terms_markers:
+            continue
+        meaningful_terms.append(cleaned)
+
+    if not has_terms_header or not terms_items:
+        warnings.append(
+            f"{rel_path}: plan: terms list missing (add 'Terms: none' or list each new non-prior term with a plain-language gloss)"
+        )
+    else:
+        for term_item in meaningful_terms:
+            if not re.search(r"(?:[:=]|—|–|\s-\s)\s*\S", term_item):
+                warnings.append(
+                    f"{rel_path}: plan: terms entry {term_item!r} must pair the term with a plain-language definition ('term: gloss')"
+                )
+
     if not (1 <= len(targets) <= 3):
         warnings.append(
             f"{rel_path}: plan: can-do targets count ({len(targets)}) must be 1..3"
@@ -1378,6 +1627,7 @@ def inspect_lesson_plan(
         "warnings": warnings,
         "targets": targets,
         "sections": [{"title": t, "planned_words": w} for t, w in sections],
+        "terms": meaningful_terms,
         "content_h2_count": len(content_titles),
         "allowed_sections": (min_sec, max_sec),
         "planned_words": planned_total,
@@ -1433,6 +1683,7 @@ def cmd_lint(args: argparse.Namespace, schema: dict[str, Any]) -> int:
                         "content_h2_count": pinfo["content_h2_count"],
                         "allowed_sections": pinfo["allowed_sections"],
                         "targets": len(pinfo["targets"]),
+                        "terms": pinfo["terms"],
                         "roadblocks": len(pinfo["roadblocks"]),
                         "errors": eff_errors,
                         "warnings": eff_warnings,
@@ -1451,7 +1702,8 @@ def cmd_lint(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             print(
                 f"lint-plan {args.card}: planned_words={pinfo['planned_words']} (budget {b_str}) | "
                 f"content_h2={pinfo['content_h2_count']} (allowed {s_rng}) | "
-                f"targets={len(pinfo['targets'])} roadblocks={len(pinfo['roadblocks'])} | "
+                f"targets={len(pinfo['targets'])} terms={len(pinfo['terms'])} "
+                f"roadblocks={len(pinfo['roadblocks'])} | "
                 f"errors={len(eff_errors)} warnings={len(eff_warnings)}"
             )
             for e in eff_errors:
@@ -1489,6 +1741,7 @@ def cmd_lint(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         schema,
         set(concepts.keys()),
         set(syntheses.keys()),
+        cards_by_id_from(concepts, syntheses),
     )
     info = (
         inspect_lesson_layout(
@@ -1611,6 +1864,7 @@ def cmd_outline(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     ] + [(k, p, d, True) for k, (p, d) in sorted(syntheses.items())]
 
     rows: list[dict[str, Any]] = []
+    cards_for_validation = cards_by_id_from(concepts, syntheses)
     for stem, path, card, is_synth in all_entries:
         lesson = card.get("lesson", "")
         if not lesson.strip():
@@ -1626,6 +1880,7 @@ def cmd_outline(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             schema,
             set(concepts.keys()),
             set(syntheses.keys()),
+            cards_for_validation,
         )
         non_exempt = [s["words"] for s in info["sections"] if not s["exempt"]]
         min_sw = min(non_exempt) if non_exempt else 0
@@ -1859,6 +2114,8 @@ def build_context_payload(
         k: ("concept", v[1]) for k, v in concepts.items()
     }
     all_cards.update({k: ("synthesis", v[1]) for k, v in syntheses.items()})
+    cards_only = {k: v[1] for k, v in all_cards.items()}
+    ancestor_ids = prerequisite_closure(card_id, cards_only)
 
     neighbors: dict[str, dict[str, Any]] = {}
     unmaterialized: set[str] = set()
@@ -1880,11 +2137,24 @@ def build_context_payload(
             seen.add(ref)
             if ref in all_cards:
                 n_kind, n_card = all_cards[ref]
-                neighbors[ref] = compact_meta(n_card, n_kind)
+                meta = compact_meta(n_card, n_kind)
+                meta["defined_prior"] = ref in ancestor_ids
+                neighbors[ref] = meta
                 frontier.append((ref, d + 1))
             else:
                 if ref in cur.get("prerequisites", []):
                     unmaterialized.add(ref)
+
+    prior_terms = [
+        {
+            "id": pid,
+            "title": cards_only[pid].get("title"),
+            "description": cards_only[pid].get("description"),
+        }
+        for pid in topo_order(cards_only, ancestor_ids)
+        if pid in cards_only
+    ]
+    undefined_now = find_undefined_terms(target, cards_only)
 
     limits = layout_limits_from(schema)
     budget = word_budget_for(target, schema)
@@ -1931,6 +2201,8 @@ def build_context_payload(
             "exemplar": pick_exemplar(target),
         },
         "neighbors": neighbors,
+        "defined_prior_terms": prior_terms,
+        "undefined_terms_in_current_card": undefined_now,
         "unmaterialized_prerequisites": sorted(unmaterialized),
         "prior_attempt": prior_summary,
     }
@@ -1950,17 +2222,38 @@ def format_context_lines(payload: dict[str, Any]) -> list[str]:
         f"  prerequisites: {', '.join(t['prerequisites']) or '(none)'}",
         f"  composed_of: {', '.join(t['composed_of']) or '(none)'}",
         f"  related: {', '.join(t['related']) or '(none)'}",
+        "  term_rule: use only this card's title, defined_prior_terms, or a term glossed in plain language on first use; any other in-map term is NOT defined prior and must not be used bare (including as an example).",
         "  arc: pre-flight 1-3 can-do targets -> Orient -> Work (2-3 flagged roadblocks in prose) -> Generalize (contrasting case) -> Transfer (2 fresh contexts + non-case) -> ## References",
     ]
+    prior_terms = payload.get("defined_prior_terms") or []
+    if prior_terms:
+        lines.append("DEFINED PRIOR TERMS (already defined in prerequisites; safe to use):")
+        for pt in prior_terms:
+            lines.append(f"  - {pt['id']}: {pt['title']} — {pt['description']}")
+    else:
+        lines.append(
+            "DEFINED PRIOR TERMS: (none — every domain term used must be glossed in plain language on first use)"
+        )
+    if payload.get("undefined_terms_in_current_card"):
+        lines.append("UNDEFINED TERMS IN CURRENT CARD (fix: define on first use, add prerequisite, or remove):")
+        for hit in payload["undefined_terms_in_current_card"]:
+            lines.append(
+                f"  - {hit['term']} (card {hit['card_id']}, {hit['where']})"
+            )
     if payload["unmaterialized_prerequisites"]:
         lines.append(
             f"  unmaterialized_prereqs: {', '.join(payload['unmaterialized_prerequisites'])}"
         )
     if payload["neighbors"]:
-        lines.append("NEIGHBORS (metadata only):")
+        lines.append("NEIGHBORS (metadata only; defined_prior marks usable background):")
         for nid, nm in sorted(payload["neighbors"].items()):
+            prior_flag = (
+                "PRIOR — safe to use"
+                if nm.get("defined_prior")
+                else "NOT PRIOR — define on first use or avoid"
+            )
             lines.append(
-                f"  - {nid} [{nm['role']}, {nm['status']}]: {nm['description']}"
+                f"  - {nid} [{nm['role']}, {nm['status']}; {prior_flag}]: {nm['description']}"
             )
     if payload.get("prior_attempt"):
         lines.extend(format_prior_attempt(payload["prior_attempt"]))
@@ -2006,13 +2299,15 @@ def cmd_brief(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         "- Work traces run in flowing prose through 2-3 realistic roadblocks, flagged and repaired immediately with exact values.",
         "- Generalize pairs formal rules/API contract with a concrete contrasting boundary case; Transfer uses 2 varied fresh contexts + 1 look-alike non-case.",
         "- Callouts optional and sparse (0-2 default, >=40w); no ####+ headings; no standalone bold pseudo-headings; no slop phrases ('In this section', 'delve', 'It is not X, it is Y').",
-        "- Visible-state code rule: use literal values, show state after each changing line via inline comment or output block, and name the surprising interaction in prose:",
-        "    # Bad (hides state):   a = [1, 2]; b = [3]; a.append(b)",
-        "    # Good (shows state):  a = [1, 2]; b = [3]; a.append(b)  # a == [1, 2, [3]] (nested, not extended); b.append(4)  # a == [1, 2, [3, 4]] (aliased)",
+        "- Zero unshown leaps (anti-curse-of-knowledge): unpack unfamiliar terms, objects, operations, representations, and derivations at the point of use; never rely on the reader to supply a mental picture or an 'obvious' step:",
+        "    Code:  a = [1, 2]; b = [3]; a.append(b) -> a == [1, 2, [3]] (nested, not extended); b.append(4) -> a == [1, 2, [3, 4]] (aliased).",
+        "    Data:  258 as 16 bits = 0x0102 -> big-endian, increasing addresses [0x01, 0x02]; little-endian [0x02, 0x01].",
+        "    Math:  sqrt(12) = sqrt(4 * 3) [factor 4] = sqrt(4) * sqrt(3) [product rule for nonnegative factors] = 2 * sqrt(3) [sqrt(4) = 2].",
+        "- Term grounding (strict, blocks --strict): use only this card's title, DEFINED PRIOR TERMS, or a term glossed in plain language at first use. Any other in-map term is NOT defined prior — including related/sibling/descendant cards and examples — so define it in the same sentence as first use ('X is ...', 'X (gloss)', 'X—gloss', 'call ... X') or avoid it. A [[wikilink]] is navigation, not a definition. BAD: 'a reward of 3' on a card with no reward prerequisite/gloss. GOOD: 'a reward (scalar feedback signal) of 3' or drop the example.",
         "- Link only to declared prerequisites, related ids, or existing cards via [[card-id]].",
         "",
         "WORKFLOW:",
-        f"1. Draft a short plan (Targets, Sections with ~word targets, Roadblocks, Contrast, Non-case) and verify it:",
+        f"1. Draft a short plan (Targets, Sections with ~word targets, Terms with plain-language glosses or 'Terms: none', Roadblocks, Contrast, Non-case) and verify it:",
         f"   python3 scripts/cmap.py lint {map_arg} --card {cid} --plan --stdin --strict",
         f"2. Read {exemplar}.",
         f"3. Write the lesson Markdown to a temporary file and commit it through the validator:",
@@ -2120,6 +2415,7 @@ def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
                 schema,
                 all_concept_ids,
                 all_synthesis_ids,
+                cards,
             )
             if args.mode == "layout":
                 if needs_rewrite(c_err, c_warn):
@@ -2515,6 +2811,7 @@ def cmd_reset(args: argparse.Namespace, schema: dict[str, Any]) -> int:
 
     all_concept_ids = set(concepts.keys())
     all_synthesis_ids = set(syntheses.keys())
+    cards_by_id = cards_by_id_from(concepts, syntheses)
 
     candidates: list[tuple[str, Path, dict[str, Any], bool]] = []
     if args.card_ids:
@@ -2547,7 +2844,14 @@ def cmd_reset(args: argparse.Namespace, schema: dict[str, Any]) -> int:
 
         rel = str(path.relative_to(map_dir))
         c_err, c_warn, _ = validate_single_card(
-            cid, card, rel, is_synth, schema, all_concept_ids, all_synthesis_ids
+            cid,
+            card,
+            rel,
+            is_synth,
+            schema,
+            all_concept_ids,
+            all_synthesis_ids,
+            cards_by_id,
         )
         info = (
             inspect_lesson_layout(card, lesson, widgets, rel, schema)
@@ -2605,6 +2909,189 @@ def cmd_reset(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             print(f"  - {cid}: {words}w (budget {b_str})")
         if len(review_only) > args.limit:
             print(f"  ... ({len(review_only) - args.limit} more)")
+    return 0
+
+
+def cmd_delete(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    map_dir = Path(args.map_dir).resolve()
+    if bool(args.lessons) == bool(args.cards):
+        print("error: choose exactly one of --lessons or --cards", file=sys.stderr)
+        return 2
+    if args.all and args.targets:
+        print("error: --all cannot be combined with target ids or paths", file=sys.stderr)
+        return 2
+    if not args.all and not args.targets:
+        print("error: specify target card ids/paths or --all", file=sys.stderr)
+        return 2
+    if args.prune_references and not args.cards:
+        print("error: --prune-references is only valid with --cards", file=sys.stderr)
+        return 2
+    if args.dry_run and args.yes:
+        print("error: --dry-run and --yes are mutually exclusive", file=sys.stderr)
+        return 2
+    dry_run = args.dry_run or not args.yes
+
+    concepts, syntheses, load_errors = load_map(map_dir)
+    if load_errors:
+        for error in load_errors:
+            print(f"ERROR: {error}", file=sys.stderr)
+        return 1
+
+    groups = (concepts, syntheses)
+    entries = {
+        cid: (path, card, is_synthesis)
+        for group, is_synthesis in zip(groups, (False, True))
+        for cid, (path, card) in group.items()
+    }
+    selected: dict[str, tuple[Path, dict[str, Any], bool]] = {}
+    if args.all:
+        selected = dict(entries)
+    else:
+        paths_to_ids = {path.resolve(): cid for cid, (path, _, _) in entries.items()}
+        for target in args.targets:
+            candidate = None
+            if target in entries:
+                candidate = target
+            else:
+                target_path = Path(target)
+                if target_path.is_absolute():
+                    resolved_path = target_path.resolve()
+                elif "/" in target or "\\" in target or target.endswith(".json"):
+                    resolved_path = (map_dir / target_path).resolve()
+                else:
+                    resolved_path = None
+                if resolved_path is not None:
+                    candidate = paths_to_ids.get(resolved_path)
+            if candidate is None:
+                print(
+                    f"error: target '{target}' is not a card id or card JSON path in {map_dir}",
+                    file=sys.stderr,
+                )
+                return 2
+            selected[candidate] = entries[candidate]
+
+    if args.cards:
+        removed_ids = set(selected)
+        inbound: list[tuple[str, str, str]] = []
+        for cid, (path, card, _) in entries.items():
+            if cid in removed_ids:
+                continue
+            for field in ("prerequisites", "composed_of", "related"):
+                values = card.get(field, [])
+                if isinstance(values, list) and any(
+                    isinstance(value, str) and value in removed_ids for value in values
+                ):
+                    inbound.append((cid, field, str(path.relative_to(map_dir))))
+            lesson = card.get("lesson", "")
+            if isinstance(lesson, str) and any(
+                re.search(rf"\[\[{re.escape(target_id)}(?:\|[^\]]+)?\]\]", lesson)
+                for target_id in removed_ids
+            ):
+                inbound.append((cid, "lesson wikilink", str(path.relative_to(map_dir))))
+        if inbound and not args.prune_references:
+            print(
+                "error: selected card(s) are referenced by remaining cards; "
+                "use --prune-references to remove those links:",
+                file=sys.stderr,
+            )
+            for cid, field, rel_path in inbound[:30]:
+                print(f"  {rel_path}: {field} -> {cid}", file=sys.stderr)
+            if len(inbound) > 30:
+                print(f"  ... ({len(inbound) - 30} more)", file=sys.stderr)
+            return 1
+
+    reference_updates: dict[Path, dict[str, Any]] = {}
+    if args.cards and args.prune_references:
+        for cid, (path, card, _) in entries.items():
+            if cid in selected:
+                continue
+            updated = dict(card)
+            changed = False
+            for field in ("prerequisites", "composed_of", "related"):
+                values = card.get(field, [])
+                if isinstance(values, list):
+                    filtered = [
+                        value
+                        for value in values
+                        if not (isinstance(value, str) and value in selected)
+                    ]
+                    if filtered != values:
+                        updated[field] = filtered
+                        changed = True
+            if "prerequisites" in updated:
+                updated["foundational"] = not bool(updated["prerequisites"])
+            lesson = card.get("lesson", "")
+            if isinstance(lesson, str) and lesson:
+                for target_id, (_, target_card, _) in selected.items():
+                    title = str(target_card.get("title", target_id))
+                    link_re = re.compile(
+                        rf"\[\[{re.escape(target_id)}(?:\|([^\]]+))?\]\]"
+                    )
+                    lesson = link_re.sub(
+                        lambda match, fallback=title: match.group(1) or fallback,
+                        lesson,
+                    )
+                if lesson != card.get("lesson", ""):
+                    updated["lesson"] = lesson
+                    changed = True
+            if changed:
+                reference_updates[path] = updated
+
+    tag = "[dry-run] " if dry_run else ""
+    if args.lessons:
+        affected = [
+            cid
+            for cid, (_, card, _) in selected.items()
+            if (
+                isinstance(card.get("lesson"), str)
+                and card["lesson"].strip()
+            )
+            or card.get("widgets")
+        ]
+        print(f"{tag}delete lessons {map_dir.name}: cleared={len(affected)}")
+        for cid in affected:
+            print(f"  - {selected[cid][0].relative_to(map_dir)}")
+        if not dry_run:
+            for cid in affected:
+                path, card, _ = selected[cid]
+                updated = dict(card)
+                updated["lesson"] = ""
+                updated["status"] = "skeleton"
+                updated.pop("widgets", None)
+                path.write_text(
+                    dump_json(ordered_card(updated, schema["card_field_order"])),
+                    encoding="utf-8",
+                )
+        return 0
+
+    print(
+        f"{tag}delete cards {map_dir.name}: deleted={len(selected)} "
+        f"references_pruned={len(reference_updates)}"
+    )
+    for cid, (path, _, _) in sorted(selected.items()):
+        print(f"  - {cid} ({path.relative_to(map_dir)})")
+    if not dry_run:
+        field_order = schema["card_field_order"]
+        for path, card in reference_updates.items():
+            path.write_text(
+                dump_json(ordered_card(card, field_order)), encoding="utf-8"
+            )
+        for path, _, _ in selected.values():
+            path.unlink()
+
+        remaining_concepts = sorted(set(concepts) - set(selected))
+        (map_dir / "terms.txt").write_text(
+            "\n".join(remaining_concepts) + ("\n" if remaining_concepts else ""),
+            encoding="utf-8",
+        )
+        remaining_syntheses = sorted(set(syntheses) - set(selected))
+        syntheses_path = map_dir / "syntheses.txt"
+        if remaining_syntheses:
+            syntheses_path.write_text(
+                "\n".join(remaining_syntheses) + "\n", encoding="utf-8"
+            )
+        elif syntheses_path.exists():
+            syntheses_path.unlink()
     return 0
 
 
@@ -2673,6 +3160,7 @@ def cmd_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         schema,
         set(concepts.keys()),
         set(syntheses.keys()),
+        cards_by_id_from(concepts, syntheses),
     )
     eff_errors, eff_warnings = split_strict(errors, warnings, args.strict)
 
@@ -2965,6 +3453,42 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_rst.add_argument("--limit", type=int, default=40, help="Max rows printed")
 
+    p_del = sub.add_parser(
+        "delete",
+        help="Permanently clear selected lessons or delete selected card files",
+    )
+    p_del.add_argument("map_dir", help="Path to <domain>-concept-map directory")
+    p_del.add_argument(
+        "targets",
+        nargs="*",
+        help="Card ids or paths relative to the map (for example concepts/foo.json)",
+    )
+    delete_kind = p_del.add_mutually_exclusive_group(required=True)
+    delete_kind.add_argument(
+        "--lessons",
+        action="store_true",
+        help="Clear lesson/widgets and return cards to skeleton status, retaining card metadata",
+    )
+    delete_kind.add_argument(
+        "--cards", action="store_true", help="Delete entire selected card JSON files"
+    )
+    p_del.add_argument(
+        "--all", action="store_true", help="Target every regular and synthesis card"
+    )
+    p_del.add_argument(
+        "--prune-references",
+        action="store_true",
+        help="For card deletion, remove inbound graph links and lesson wikilinks",
+    )
+    p_del.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview exact changes without modifying files",
+    )
+    p_del.add_argument(
+        "--yes", action="store_true", help="Confirm permanent changes"
+    )
+
     p_br = sub.add_parser(
         "brief",
         help="Emit a self-contained single-card writer prompt for a fresh subagent",
@@ -2994,6 +3518,7 @@ def main(argv: list[str] | None = None) -> int:
         "scaffold-batch": cmd_scaffold_batch,
         "extract": cmd_extract,
         "write": cmd_write,
+        "delete": cmd_delete,
         "reset": cmd_reset,
         "brief": cmd_brief,
     }
