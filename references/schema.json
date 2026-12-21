@@ -1,0 +1,368 @@
+{
+	"$comment": "Concept Map Card Schema, Calibration Reference, and Downstream Lesson Contract. Single source of truth for concepts/<id>.json files generated and populated by concept-map.",
+	"output_layout": {
+		"root_dir": "<domain>-concept-map/",
+		"terms_file": "<domain>-concept-map/terms.txt",
+		"cards_dir": "<domain>-concept-map/concepts/<id>.json",
+		"syntheses_file": "<domain>-concept-map/syntheses.txt (optional; present only when syntheses exist)",
+		"syntheses_dir": "<domain>-concept-map/syntheses/<id>.json (optional; standalone root-only synthesis cards)"
+	},
+	"synthesis_contract": {
+		"isolation": "Store synthesis cards strictly in syntheses/<id>.json and index them only in syntheses.txt so concepts/ and terms.txt stay uncluttered for regular workflows.",
+		"root_only_invariant": "Synthesis cards sit strictly as standalone roots (in_degree == 0). No card in concepts/ may cite a synthesis id in prerequisites or composed_of, and synthesis ids must not collide with concepts/.",
+		"required_metadata": "Use the exact 15(+1)-key card schema with role: \"composite\", foundational: false, \"synthesis\" included in tags, len(composed_of) >= 2 pointing to regular concepts, and every composed_of entry copied into prerequisites.",
+		"creation_gate": "Never auto-generate syntheses in Mode A. Create a synthesis card only on explicit request when combining two or more concepts yields a concrete interaction, precedence/composition law, or joint workflow—never force or merge unrelated concepts."
+	},
+	"card_field_order": [
+		"id",
+		"title",
+		"domain",
+		"description",
+		"role",
+		"depth_tier",
+		"in_scope",
+		"foundational",
+		"status",
+		"tags",
+		"lesson_tags",
+		"prerequisites",
+		"composed_of",
+		"related",
+		"lesson"
+	],
+	"optional_card_fields": ["widgets"],
+	"card_fields": {
+		"id": {
+			"type": "string",
+			"format": "kebab-case",
+			"description": "Unique slug within the map; matches filename concepts/<id>.json."
+		},
+		"title": {
+			"type": "string",
+			"description": "Human-readable canonical term name; unique (case-insensitively) within a single map, while separate maps may define independent self-contained cards."
+		},
+		"domain": {
+			"type": "string",
+			"format": "kebab-case",
+			"description": "Kebab-case slug of the explored topic (or natural domain for in_scope: false prerequisites)."
+		},
+		"description": {
+			"type": "string",
+			"max_words": 20,
+			"description": "Populated at skeleton generation: one concise disambiguating sentence scoping the exact meaning inside the domain so ambiguous names never drift during LLM lesson generation, also usable as a UI tooltip. Must be self-contained: avoid undefined out-of-scope terms or domain jargon (for example, a foundational math card cannot say 'such as a reward' unless reward is a prerequisite or glossed inline)."
+		},
+		"role": {
+			"type": "enum",
+			"values": [
+				"primitive",
+				"operation",
+				"composite",
+				"property",
+				"representation",
+				"constraint"
+			],
+			"description": "Structural conceptual category of the term."
+		},
+		"depth_tier": {
+			"type": "enum",
+			"values": ["primer", "working", "comprehensive"],
+			"description": "Target depth tier of the map or prerequisite card."
+		},
+		"in_scope": {
+			"type": "boolean",
+			"description": "true for cards belonging to the initially scoped concept map; false for out-of-scope prerequisites created on demand during recursive expansion."
+		},
+		"foundational": {
+			"type": "boolean",
+			"description": "true if and only if prerequisites is empty ([]). Signals a bare foundational stop-card for backward navigation and recursive expansion."
+		},
+		"status": {
+			"type": "enum",
+			"values": ["skeleton", "generated", "edited"],
+			"default": "skeleton",
+			"description": "Card content lifecycle state. skeleton has lesson: \"\"; generated has an LLM-populated lesson; edited has user-modified content and must not be overwritten automatically."
+		},
+		"tags": {
+			"type": "array",
+			"items": "string (kebab-case)",
+			"min_items": 2,
+			"max_items": 5,
+			"description": "Freeform kebab-case topic and cluster tags for GUI filtering, grouping, and visual styling."
+		},
+		"lesson_tags": {
+			"type": "array",
+			"items": "enum",
+			"min_items": 1,
+			"values": [
+				"mental-model",
+				"worked-example",
+				"visual-diagram",
+				"math-formula",
+				"code-snippet",
+				"comparison",
+				"invariants",
+				"failure-driven",
+				"interactive-quiz"
+			],
+			"description": "Pedagogical directives instructing the downstream lesson-generating LLM which instructional elements to include."
+		},
+		"prerequisites": {
+			"type": "array",
+			"items": "string (kebab-case id)",
+			"description": "Complete direct-use prerequisites from the By-Hand Trace Test; [] if and only if foundational is true."
+		},
+		"composed_of": {
+			"type": "array",
+			"items": "string (kebab-case id)",
+			"description": "Component slugs synthesized by this concept; every entry must also appear in prerequisites; [] for non-composites."
+		},
+		"related": {
+			"type": "array",
+			"items": "string (kebab-case id)",
+			"description": "Immediate conceptual neighbors for card-to-card navigation; [] if none."
+		},
+		"lesson": {
+			"type": "string",
+			"default": "",
+			"description": "Always \"\" on skeleton generation. When populated, holds the full GitHub-Flavored Markdown tutorial (no raw HTML) with optional GFM callouts and ::widget[<id>] markers."
+		},
+		"widgets": {
+			"type": "object",
+			"optional": true,
+			"default": {},
+			"description": "Optional 16th key emitted only in Mode B when the lesson references interactive or visual blocks via ::widget[<id>]. Maps each widget id to a declarative JSON spec of type \"diagram\", \"stepper\", or \"quiz\"."
+		}
+	},
+	"roles": {
+		"primitive": "Base atomic object, value, or entity (e.g., scalar, vector, string).",
+		"operation": "Action, transform, or procedure applied to objects (e.g., transpose, printing).",
+		"composite": "Concept synthesizing two or more concepts under specific rules (e.g., matrix-multiplication, b-tree-index).",
+		"property": "Attribute, state, or invariant of an object or operation (e.g., rank, invertibility, selectivity).",
+		"representation": "Notation, canonical form, or structural model (e.g., augmented-matrix, tlv-encoding).",
+		"constraint": "Structural condition, requirement, or boundary (e.g., linear-independence, key-uniqueness)."
+	},
+	"depth_tiers": {
+		"primer": "Core vocabulary and essential composites required to orient in the topic (typically 12-25 cards).",
+		"working": "Practical toolkit covering standard operations, properties, representations, and constraints (typically 25-60 cards).",
+		"comprehensive": "Exhaustive conceptual inventory for the scoped topic or sub-area (60+ cards)."
+	},
+	"status_values": {
+		"skeleton": "Structural metadata, description, tags, and graph links are populated; lesson is \"\".",
+		"generated": "Full Markdown lesson has been generated by an LLM; eligible for manual edits.",
+		"edited": "Lesson has been edited by a human; protected from automatic overwrite."
+	},
+	"lesson_tags": {
+		"mental-model": "Direct plain-language definition and mental model: say what the concept is and does first, optionally with a brief literal analogy, then explain how to think about it.",
+		"worked-example": "Concrete step-by-step by-hand trace with explicit intermediate values.",
+		"visual-diagram": "Declarative \"diagram\" widget embedded via ::widget[<id>] (or fenced ```mermaid flowchart block) showing structure or data flow.",
+		"math-formula": "Formal notation, equations, or complexity expressions using $...$ (inline) and $$...$$ (display) LaTeX.",
+		"code-snippet": "Minimal runnable code or crisp pseudocode illustrating the mechanism.",
+		"comparison": "Direct contrast or comparison table against key entries in related.",
+		"invariants": "Explicit laws, edge cases, complexity bounds, or structural constraints.",
+		"failure-driven": "Opt-in causal design progression in flowing prose: start from a reasonable first attempt on the minimal running cast, push it under real-scale pressure until it breaks causally, apply minimal patches naming why each piece exists and what breaks without it, then converge to the formal rule and limits. Auto-assign in Mode A to composite, representation, constraint, complex operation, and synthesis cards with genuine failure paths; omit on atomic primitives, simple properties, or non-failure reference cards.",
+		"interactive-quiz": "Opt-in interactive quiz widget (::widget[<id>] of type \"quiz\") and/or > [!SOLUTION] hand-check prompts; include only when the user opts into interactive questions/quizzes."
+	},
+	"lesson_contract": {
+		"format": "github-flavored-markdown",
+		"pedagogy_reference": "references/lesson-pedagogy.md",
+		"no_raw_html": "Never emit raw HTML, CSS, SVG, or JavaScript inside lesson; rely on GFM, callouts, and declarative JSON widgets.",
+		"prose_and_heading_flow": "Write each lesson as an independently readable, scannable chapter following references/lesson-pedagogy.md. Start directly with Section 1's ## heading (no unheaded intro, no H1, no 1-sentence stub under a heading). Keep prose readable on screens: ban em dashes ('—') and en dashes ('–') completely, keep every prose paragraph focused on one idea in 1-3 short sentences (<=75 words hard cap; break cleanly onto a new paragraph after '.' when moving to the next point), front-load each paragraph's key point (inverted pyramid), highlight 1-2 load-bearing terms per block, reserve inline backticks strictly for code identifiers, hex addresses, literals, and commands (never wrap plain prose numbers or units like 8, 50 GB, or 1% in backticks), and use bulleted lists with bold lead-ins for 3+ parallel items. Scale content ## section count to body prose length (2 to 5 content ## sections, >=140 words per section, >=110 on short foundational cards) plus mandatory bottom ## References. Keep every heading <=8 words with one idea (no ': ' or ' -- ' double titles, no bare card-title echo, <60% content-stem overlap across titles, and zero stamped boilerplate headings). Count ##, ###, callouts, and titled widgets toward <=6 visual titles per 1,000 words (floor 4).",
+		"editorial_rhythm": "Follow the situated definition-first expository arc in references/lesson-pedagogy.md using self-contained, concept-specific ## sections (each section owns one complete unit and opens independently—never split one worked example across two headings or open as a mid-thought continuation): (1) Orient — state plainly in sentence 1 what the concept is, where it lives in the real world, and what it answers; ground a real-scale constraint (never unexplained arbitrary caps), show the native practitioner surface (hex/address view, bit array, minimal code/command, or numeric table) with explicit step granularity and a replicable action (no invented side props or substitute outside-world analogies), name the local ingredients, and declare one minimal persistent running cast stripped of unrelated cross-domain baggage; stop there without starting half a worked example; (2) Work — open independently on the running cast and trace the complete mechanism in flowing prose with exact intermediate values, repairing 2-3 realistic mistakes or edge cases immediately (when \"failure-driven\" is in lesson_tags, own the full reasonable-attempt -> real-scale failure -> minimal patch arc inside 1-2 standalone Work sections, stating naturally in prose why each piece exists and what breaks without it—never using 'Stage N — ...' headings or bulleted '*Why needed:*' dumps); (3) Generalize — crystallize the exploration into general rules, notation, or an API contract plus one concrete contrasting boundary case; (4) Transfer & Retention — apply the concept in two varied fresh contexts (near + far), one look-alike non-case, and a closing full-sentence causal recap paragraph (no condensed A -> B -> C arrow chains) plus an explain-it-back self-check; plus optional Check Your Understanding (only when \"interactive-quiz\" is in lesson_tags) and mandatory bottom ## References. Merge (1+2) and (3+4) on 2-section short cards; merge (2+3) on 3-section cards; split Work into (2a, 2b) on 5-section comprehensive composites/operations.",
+		"definition_first_rule": "Situated, self-sufficient definition-first exposition: open sentence 1 with a plain-language definition naming what the concept is, where it lives in real systems/domains, and what it answers, immediately followed by a grounded constraint, local ingredients, and one minimal persistent running cast (single-axis complexity: zero unrelated cross-domain baggage such as unit conversions in arithmetic). On cards tagged \"failure-driven\", earn the mechanism through causal attempt -> pressure -> minimal patch steps in prose rather than asserting design choices on faith. Finish with fresh application, a look-alike non-case, and a plain full-sentence causal recap + explain-it-back self-check (no condensed arrow chains). Ban fictional characters, plots, extended allegories, and word-salad survey prose; natural phrasing and brief literal analogies are allowed.",
+		"layout_limits": {
+			"min_content_sections": 2,
+			"max_content_sections": 5,
+			"words_per_section_floor_divisor": 650,
+			"words_per_section_ceil_divisor": 170,
+			"min_section_words": 140,
+			"min_section_words_short_foundational": 110,
+			"min_prose_paragraphs_per_section": 2,
+			"max_paragraph_words": 75,
+			"max_heading_words": 8,
+			"max_titles_per_1000_words": 6.0,
+			"min_title_allowance": 4,
+			"max_title_stem_jaccard": 0.6,
+			"max_callouts_default": 2,
+			"max_callouts_comprehensive": 3,
+			"min_callout_words": 40,
+			"min_section_words_for_h3": 500,
+			"min_h3_words": 120,
+			"word_budget_upper_multiplier": 1.35
+		},
+		"general_first_rule": "Write each card independently and self-contained with minimal or optional cross-references to user-specific project requirements. On conceptual/theory maps, teach the general, domain-canonical concept completely on its own terms first and place any user-project specifics in an optional subsection or > [!SOURCE] / > [!NOTE] callout. On coding-framework or library maps (for example, dear-imgui or tensorflow-1), the framework itself is the primary domain: teach its API, execution lifecycle, idioms, and runnable code examples directly while keeping user-application specifics minimal or optional.",
+		"prior_term_rule": "Define-before-use: a card's description and lesson may use only (a) the card's own title, (b) terms already defined in its transitive prerequisite closure, or (c) terms given a plain-language gloss on first use in the same sentence. Every other technical term—including in-map cards that are related, sibling, descendant, or out-of-scope—must NOT appear bare, not even as a throwaway example (for example, a foundational mathematics scalar card must not say 'a reward of 3' unless it glosses reward as a scalar feedback signal). A [[wikilink]] is navigation, not a definition. Allowed first-use gloss forms: 'X is ...', 'X (plain-language gloss)', 'X—gloss', 'X: gloss', or 'call ... X'. If the concept depends on the term, add it to prerequisites and teach it first; otherwise avoid it or gloss it. Before drafting, check `defined_prior_terms` from `cmap.py context`/`brief` and list any new terms with their glosses in the plan's `Terms:` block (or write `Terms: none`).",
+		"effort_calibration": {
+			"measurement_scope": "Word budgets measure lesson body prose, excluding widgets JSON and bottom ## References.",
+			"foundational_multiplier": 0.75,
+			"word_budgets": {
+				"primitive": {
+					"primer": "450-700",
+					"working": "650-1000",
+					"comprehensive": "900-1300"
+				},
+				"property": {
+					"primer": "550-800",
+					"working": "800-1150",
+					"comprehensive": "1050-1500"
+				},
+				"constraint": {
+					"primer": "550-800",
+					"working": "800-1150",
+					"comprehensive": "1050-1500"
+				},
+				"representation": {
+					"primer": "600-900",
+					"working": "850-1300",
+					"comprehensive": "1200-1750"
+				},
+				"operation": {
+					"primer": "700-1050",
+					"working": "1000-1500",
+					"comprehensive": "1400-2050"
+				},
+				"composite": {
+					"primer": "800-1200",
+					"working": "1150-1700",
+					"comprehensive": "1600-2350"
+				}
+			}
+		},
+		"second_half_depth": "Never let the second half of a lesson trail off into vague bullet summaries or bare tables. Every content ## section must contain at least 2 full explanatory paragraphs and meet min_section_words. Write worked problem derivations and roadblock repairs directly in flowing prose (callouts are optional and sparse: <=2 per card, <=3 on comprehensive operations/composites, each >=40 words). Generalize must include a concrete contrasting or boundary case, and Transfer must demonstrate two varied fresh contexts plus one look-alike non-case. Include active retrieval (> [!SOLUTION] or quiz) only when \"interactive-quiz\" is in lesson_tags or explicitly requested.",
+		"callout_syntax": "Callouts (> [!NOTE], > [!WALKTHROUGH], > [!TIP], > [!WARNING], > [!SOURCE], and opt-in > [!SOLUTION]) are optional, sparse supplements (0-2 per lesson, max 3 on comprehensive operations/composites, >=40 words each). Header titles are optional; when present, add specific context rather than echoing the heading or card title. Never indent callout prose by 4 spaces.",
+		"math_syntax": "Use $...$ for inline LaTeX and $$...$$ blocks for display LaTeX.",
+		"diagram_syntax": "Prefer a declarative \"diagram\" entry in the optional top-level \"widgets\" map embedded via ::widget[<id>]; fenced ```mermaid flowchart TD/LR blocks are also supported.",
+		"widget_embed_syntax": "Place declarative visual or interactive blocks inline on a standalone line using ::widget[<id>], defining the matching JSON object under the optional 16th top-level key \"widgets\".",
+		"widget_types": {
+			"diagram": {
+				"required": ["type", "nodes"],
+				"schema": "{ type: \"diagram\", title?, caption?, direction?: \"TD\"|\"LR\", nodes: [{ id, title, subtitle?, tone?: \"default\"|\"primary\"|\"highlight\"|\"blue\"|\"warning\"|\"muted\", row?, col?, span? }], edges?: [{ from, to, label?, style?: \"solid\"|\"dashed\" }] }",
+				"authoring_rules": "Use for static topology, layout, or composed_of architecture (3-8 nodes, 2-4 word titles, <=2 accent tones). Skip for atomic primitives."
+			},
+			"stepper": {
+				"required": ["type", "mode", "steps"],
+				"modes": {
+					"cells": "Indexed boxes or sorting height bars (style: \"boxes\"|\"bars\", index_labels?) with per-step items, states ({ \"0\": \"active\"|\"compare\"|\"swap\"|\"sorted\"|\"found\"|\"warning\"|\"muted\" }), pointers ([{ index, label, position?: \"top\"|\"bottom\", tone?: \"accent\"|\"highlight\"|\"warning\"|\"found\" }]), optional kind (\"normal\"|\"attempt\"|\"failure\"|\"patch\"), optional expr (1-line operation/result strip shown above the stage), short action label (2-4 words), and causal note (<=35 words).",
+					"hex-grid": "Addressable byte rows (bytes_per_row?: 8|16, base_address?: integer) with per-step bytes (2-digit hex strings), highlights ({ \"0\": \"active\"|\"found\"|\"warning\"|\"compare\"|\"muted\" }), optional spans ([{ start, length, label?, tone? }]), pointers ([{ index, label, tone? }]), optional kind (\"normal\"|\"attempt\"|\"failure\"|\"patch\"), optional expr (1-line operation/result strip), short action label (2-4 words), and causal note (<=35 words); GUI supports click-to-inspect 8-bit breakdown.",
+					"trace": "Execution/state-machine trace with per-step action, state ({ field: value }), optional changed ([field]), optional kind (\"normal\"|\"attempt\"|\"failure\"|\"patch\"), optional expr, short action label (2-4 words), and causal note (<=35 words).",
+					"graph": "Diagram spec (nodes, edges, direction?) plus per-step active_nodes, visited_nodes, active_edges, optional kind (\"normal\"|\"attempt\"|\"failure\"|\"patch\"), optional expr, short action label (2-4 words), and causal note (<=35 words)."
+				},
+				"authoring_rules": "Trace the working mechanism plus one concrete edge/failure case on the card's running cast in a causal arc (Setup -> Action -> Break -> Fix -> Edge; 4-7 steps; skip if <=2 trivial steps). Write a plain task title (3-5 words, '<Verb> <concrete object>', no jargon stacking) or omit it when surrounding prose frames the widget. Never put filler lead-ins like 'Step through ... below.' right before ::widget[...]. Give every step a short 2-4 word action label (max 5 words so GUI named Next/Prev buttons stay crisp; never 'Step 2', 'Stage 1', or bug-ticket prefixes), an optional 1-line expr strip showing the exact input/expression and result above the stage, optional kind ('attempt'|'failure'|'patch'|'normal') for quiet status badges, and a 1-2 sentence causal note (<=35 words) stating the operation and visible result. Highlight only 1-2 focal elements per step; keep cells to 4-8 items (<=2 pointers), hex-grid to 8-32 bytes, trace to 3-6 fields, and graph to 4-8 nodes."
+			},
+			"quiz": {
+				"required": ["type", "questions"],
+				"schema": "{ type: \"quiz\", title?, intro?, questions: [{ prompt, options: [{ label, explain }], answer: <0-based-index> }] }",
+				"authoring_rules": "Emit only when \"interactive-quiz\" is in lesson_tags (or explicitly requested). Use 2 questions for primer/low-interactivity cards and 3-4 for working/comprehensive operation/composite cards; probe concrete causal failure modes (what breaks without a given piece or precondition) rather than rote recall; keep all 4 option labels within +/-25% word length; write concrete misconception-based distractors (no All/None of the above); populate 1-2 sentence explain on every option; vary answer indices."
+			}
+		},
+		"references_policy": "End every lesson with a bottom ## References section containing researched, verified primary-source URLs displayed visibly (never hidden behind masked anchor text). Link inline body citations to #references instead of opening external URLs mid-sentence. When a stable URL cannot be verified, provide neutral 'keywords to look up' without naming any search engine.",
+		"card_link_syntax": "Reference prerequisite, component, and related cards inline using [[concept-id]] or [[concept-id|Label]] wikilinks that resolve directly to concepts/<concept-id>.json.",
+		"disambiguation_rule": "Anchor the lesson strictly to the card's title, domain, and description; do not drift into homonyms or out-of-domain meanings.",
+		"prerequisite_assumption": "Write each card independently so a reader never has to click away mid-sentence or infer prerequisite structures abstractly. Use [[concept-id]] links for deeper background instead of full prerequisite tutorials, but always ground every prerequisite object, slice, index, or API handle concretely on paper before manipulating it (for example, write out an actual 2x2 matrix and explicitly identify its horizontal rows and vertical columns by exact numbers before computing a matrix product). Apply the define-before-use rule to every term: only prerequisite-closure terms or terms glossed in plain language on first use may appear without explanation; never assume related, descendant, or out-of-scope domain vocabulary.",
+		"status_transition": "Set status from \"skeleton\" to \"generated\" after writing lesson. Never overwrite a card whose status is \"edited\" unless explicitly instructed by the user.",
+		"recursive_expansion": {
+			"missing_card_behavior": "If a slug in prerequisites has no concepts/<id>.json file, create it in the same flat concepts/ folder with in_scope: false, status: \"skeleton\", populated description/role/tags/lesson_tags/prerequisites/composed_of/related, and foundational: true iff its prerequisites list is empty. Keep terms.txt sorted A-Z with every card id present in concepts/.",
+			"traversal": "Recurse backward across prerequisites for every card with status: \"skeleton\" until foundational is true (prerequisites: []), tracking visited IDs to avoid cycles.",
+			"skip_existing": "Skip regenerating cards already marked \"generated\" or \"edited\" while still traversing their prerequisites if requested.",
+			"depth_control": "Default to full recursion down to foundational: true unless the caller specifies a finite hop limit (e.g., depth: 1 for lazy single-hop GUI clicks)."
+		}
+	},
+	"examples": {
+		"composite_math_card": {
+			"id": "matrix-multiplication",
+			"title": "Matrix Multiplication",
+			"domain": "linear-algebra",
+			"description": "Binary operation combining two compatible matrices by taking dot products of rows and columns.",
+			"role": "composite",
+			"depth_tier": "primer",
+			"in_scope": true,
+			"foundational": false,
+			"status": "skeleton",
+			"tags": ["matrix-operations", "linear-maps", "bilinear-products"],
+			"lesson_tags": [
+				"mental-model",
+				"worked-example",
+				"math-formula",
+				"visual-diagram",
+				"invariants"
+			],
+			"prerequisites": [
+				"addition",
+				"multiplication",
+				"scalar",
+				"vector",
+				"matrix",
+				"dot-product"
+			],
+			"composed_of": ["matrix", "multiplication", "dot-product"],
+			"related": [
+				"linear-transformation",
+				"identity-matrix",
+				"transpose",
+				"scalar-multiplication",
+				"hadamard-product"
+			],
+			"lesson": ""
+		},
+		"operation_coding_card": {
+			"id": "printing",
+			"title": "Printing",
+			"domain": "programming-basics",
+			"description": "Program operation that formats a value as text and writes it to an output stream.",
+			"role": "operation",
+			"depth_tier": "primer",
+			"in_scope": true,
+			"foundational": false,
+			"status": "skeleton",
+			"tags": ["io", "text-output", "debugging"],
+			"lesson_tags": ["mental-model", "code-snippet", "worked-example"],
+			"prerequisites": ["syntax", "function", "string", "value"],
+			"composed_of": [],
+			"related": ["standard-output", "string-formatting", "input"],
+			"lesson": ""
+		},
+		"foundational_pulled_in_card": {
+			"id": "addition",
+			"title": "Addition",
+			"domain": "arithmetic",
+			"description": "Basic arithmetic operation combining two numeric quantities into their sum.",
+			"role": "operation",
+			"depth_tier": "primer",
+			"in_scope": false,
+			"foundational": true,
+			"status": "skeleton",
+			"tags": ["arithmetic", "binary-operation"],
+			"lesson_tags": [
+				"mental-model",
+				"worked-example",
+				"math-formula",
+				"invariants"
+			],
+			"prerequisites": [],
+			"composed_of": [],
+			"related": ["multiplication", "scalar"],
+			"lesson": ""
+		},
+		"synthesis_card": {
+			"id": "multiplication-and-addition",
+			"title": "Multiplication and Addition Interaction",
+			"domain": "arithmetic",
+			"description": "Standalone synthesis covering precedence, distributivity, and fused multiply-add interactions between multiplication and addition.",
+			"role": "composite",
+			"depth_tier": "primer",
+			"in_scope": true,
+			"foundational": false,
+			"status": "skeleton",
+			"tags": ["synthesis", "arithmetic", "algebraic-laws"],
+			"lesson_tags": [
+				"mental-model",
+				"worked-example",
+				"math-formula",
+				"invariants"
+			],
+			"prerequisites": ["addition", "multiplication"],
+			"composed_of": ["addition", "multiplication"],
+			"related": ["dot-product", "polynomial"],
+			"lesson": ""
+		}
+	}
+}

@@ -1,0 +1,1958 @@
+"""CLI command handlers (lint, outline, extract, sync, context, brief, queue, scaffold, reset, delete, write)."""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter, deque
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import sys
+from typing import Any
+
+from .clean import clean_lesson
+from .core import (
+    BANNED_BOILERPLATE_HEADINGS,
+    EXEMPT_SHARED_HEADINGS,
+    H2_RE,
+    RULE_HINTS,
+    SKILL_ROOT,
+    MapData,
+    dump_json,
+    is_length_issue,
+    issue_label,
+    issue_rule,
+    layout_limits_from,
+    load_map,
+    needs_rewrite,
+    normalize_heading,
+    ordered_card,
+    parse_csv,
+    rule_counts,
+    split_strict,
+    strip_code_fences,
+)
+from .graph import compute_layers, prerequisite_closure, topo_order
+from .layout import (
+    allowed_section_bounds,
+    inspect_lesson_layout,
+    inspect_lesson_plan,
+    lesson_body,
+    max_visual_titles_for,
+    word_budget_for,
+)
+from .terms import find_term_violations
+from .validate import cmd_validate, validate_single_card
+
+
+def _load_or_fail(map_dir_arg: str) -> tuple[MapData | None, int]:
+    mdata = load_map(Path(map_dir_arg).resolve())
+    if mdata.errors:
+        for e in mdata.errors:
+            print(f"ERROR: {e}", file=sys.stderr)
+        return None, 1
+    return mdata, 0
+
+
+def _read_text_input(
+    file_arg: str | None, use_stdin: bool, flag_name: str
+) -> tuple[str | None, int]:
+    if file_arg:
+        return Path(file_arg).read_text(encoding="utf-8"), 0
+    if use_stdin:
+        return sys.stdin.read(), 0
+    print(f"error: provide {flag_name} <path> or --stdin", file=sys.stderr)
+    return None, 2
+
+
+def cmd_lint(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+    resolved = mdata.resolve(args.card)
+    if not resolved:
+        print(
+            f"error: card '{args.card}' not found in {mdata.map_dir}", file=sys.stderr
+        )
+        return 2
+    path, orig_card, is_synth = resolved
+    rel = str(path.relative_to(mdata.map_dir))
+
+    if args.plan:
+        plan_text, irc = _read_text_input(args.lesson_file, args.stdin, "--lesson-file")
+        if plan_text is None:
+            return irc
+        pinfo = inspect_lesson_plan(orig_card, plan_text, rel, schema)
+        eff_errors, eff_warnings = split_strict(
+            pinfo["errors"], pinfo["warnings"], args.strict
+        )
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "card": args.card,
+                        "mode": "plan",
+                        "planned_words": pinfo["planned_words"],
+                        "word_budget": f"{pinfo['budget'][0]}-{pinfo['budget'][1]}"
+                        if pinfo["budget"]
+                        else None,
+                        "content_h2_count": pinfo["content_h2_count"],
+                        "allowed_sections": pinfo["allowed_sections"],
+                        "targets": len(pinfo["targets"]),
+                        "terms": pinfo["terms"],
+                        "roadblocks": len(pinfo["roadblocks"]),
+                        "errors": eff_errors,
+                        "warnings": eff_warnings,
+                        "ok": not eff_errors,
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            b_str = (
+                f"{pinfo['budget'][0]}-{pinfo['budget'][1]}w"
+                if pinfo["budget"]
+                else "n/a"
+            )
+            s_rng = f"{pinfo['allowed_sections'][0]}..{pinfo['allowed_sections'][1]}"
+            print(
+                f"lint-plan {args.card}: planned_words={pinfo['planned_words']} (budget {b_str}) | "
+                f"content_h2={pinfo['content_h2_count']} (allowed {s_rng}) | "
+                f"targets={len(pinfo['targets'])} terms={len(pinfo['terms'])} "
+                f"roadblocks={len(pinfo['roadblocks'])} | errors={len(eff_errors)} warnings={len(eff_warnings)}"
+            )
+            for e in eff_errors:
+                print(f"  ERROR: {e}")
+            for w in eff_warnings:
+                print(f"  {issue_label(w, False)} {w}")
+        return 0 if not eff_errors else 1
+
+    candidate = dict(orig_card)
+    if args.lesson_file or args.stdin:
+        text, irc = _read_text_input(args.lesson_file, args.stdin, "--lesson-file")
+        if text is None:
+            return irc
+        candidate["lesson"] = text.strip()
+        if candidate.get("status") == "skeleton":
+            candidate["status"] = "generated"
+    if args.widgets_file:
+        wdata = json.loads(Path(args.widgets_file).read_text(encoding="utf-8"))
+        if wdata:
+            candidate["widgets"] = wdata
+        else:
+            candidate.pop("widgets", None)
+
+    candidate = ordered_card(candidate, schema["card_field_order"])
+    cards_by_id = mdata.cards_by_id
+    cards_by_id[args.card] = candidate
+    errors, warnings, _, info = validate_single_card(
+        args.card,
+        candidate,
+        rel,
+        is_synth,
+        schema,
+        mdata.concept_ids,
+        mdata.synthesis_ids,
+        cards_by_id,
+    )
+    eff_errors, eff_warnings = split_strict(errors, warnings, args.strict)
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "card": args.card,
+                    "body_words": info["body_words"] if info else 0,
+                    "word_budget": f"{info['budget'][0]}-{info['budget'][1]}"
+                    if info and info["budget"]
+                    else None,
+                    "content_h2_count": info["content_h2_count"] if info else 0,
+                    "allowed_sections": info["allowed_sections"] if info else None,
+                    "visual_titles": info["visual_titles"] if info else 0,
+                    "max_visual_titles": info["max_visual_titles"] if info else 0,
+                    "sections": info["sections"] if info else [],
+                    "errors": eff_errors,
+                    "warnings": eff_warnings,
+                    "ok": not eff_errors,
+                },
+                indent=2,
+            )
+        )
+    else:
+        b_str = (
+            f"{info['budget'][0]}-{info['budget'][1]}w"
+            if info and info["budget"]
+            else "n/a"
+        )
+        w_val = info["body_words"] if info else 0
+        s_cnt = info["content_h2_count"] if info else 0
+        s_rng = (
+            f"{info['allowed_sections'][0]}..{info['allowed_sections'][1]}"
+            if info
+            else "n/a"
+        )
+        vt = info["visual_titles"] if info else 0
+        vt_max = info["max_visual_titles"] if info else 0
+        print(
+            f"lint {args.card}: words={w_val} (budget {b_str}) | content_h2={s_cnt} (allowed {s_rng}) | "
+            f"visual_titles={vt}/{vt_max} | errors={len(eff_errors)} warnings={len(eff_warnings)}"
+        )
+        for e in eff_errors:
+            print(f"  ERROR: {e}")
+        for w in eff_warnings:
+            print(f"  {issue_label(w, False)} {w}")
+    return 0 if not eff_errors else 1
+
+
+def cmd_outline(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+
+    if args.card_id:
+        resolved = mdata.resolve(args.card_id)
+        if not resolved:
+            print(
+                f"error: card '{args.card_id}' not found in {mdata.map_dir}",
+                file=sys.stderr,
+            )
+            return 2
+        path, card, _ = resolved
+        lesson = card.get("lesson", "")
+        if not lesson.strip():
+            print(f"{args.card_id} [{card.get('status')}]: (empty lesson)")
+            return 0
+        rel = str(path.relative_to(mdata.map_dir))
+        wdict = card.get("widgets") if isinstance(card.get("widgets"), dict) else {}
+        info = inspect_lesson_layout(card, lesson, wdict, rel, schema)
+        if args.json:
+            print(json.dumps(info, indent=2))
+            return 0
+        b_str = f"{info['budget'][0]}-{info['budget'][1]}w" if info["budget"] else "n/a"
+        print(
+            f"{args.card_id} — {card.get('title')} [{card.get('role')}/{card.get('depth_tier')}, status={card.get('status')}]"
+        )
+        print(
+            f"  body_words={info['body_words']} (budget {b_str}) | content_h2={info['content_h2_count']} "
+            f"(allowed {info['allowed_sections'][0]}..{info['allowed_sections'][1]}) | "
+            f"visual_titles={info['visual_titles']}/{info['max_visual_titles']}"
+        )
+        for sec in info["sections"]:
+            tag = " [exempt]" if sec["exempt"] else ""
+            print(
+                f"  ## {sec['title']}{tag} — {sec['words']}w, {sec['paragraphs']} prose para(s)"
+            )
+            for h3 in sec["h3s"]:
+                print(f"    ### {h3['title']} — {h3['words']}w")
+        for c in info["callouts"]:
+            t_disp = f" {c['title']!r}" if c["title"] else ""
+            print(f"  > [!{c['type']}]{t_disp} — {c['words']}w")
+        for wid, wt in info["titled_widgets"]:
+            print(f"  ::widget[{wid}] title={wt!r}")
+        return 0
+
+    all_entries = mdata.all_entries()
+    cards_by_id = mdata.cards_by_id
+    layers = compute_layers(cards_by_id)
+    rows: list[dict[str, Any]] = []
+    for stem, path, card, is_synth in all_entries:
+        if not card.get("lesson", "").strip():
+            continue
+        rel = str(path.relative_to(mdata.map_dir))
+        errs, warns, _, info = validate_single_card(
+            stem,
+            card,
+            rel,
+            is_synth,
+            schema,
+            mdata.concept_ids,
+            mdata.synthesis_ids,
+            cards_by_id,
+            layers,
+        )
+        if not info:
+            continue
+        non_exempt = [s["words"] for s in info["sections"] if not s["exempt"]]
+        rows.append(
+            {
+                "id": stem,
+                "words": info["body_words"],
+                "budget": f"{info['budget'][0]}-{info['budget'][1]}"
+                if info["budget"]
+                else "n/a",
+                "content_h2": info["content_h2_count"],
+                "visual_titles": info["visual_titles"],
+                "max_visual_titles": info["max_visual_titles"],
+                "min_section_words": min(non_exempt) if non_exempt else 0,
+                "errors": len(errs),
+                "warnings": len(warns),
+            }
+        )
+
+    if args.json:
+        print(
+            json.dumps(
+                {"map": str(mdata.map_dir), "populated": len(rows), "cards": rows},
+                indent=2,
+            )
+        )
+        return 0
+    print(f"outline {mdata.map_dir.name}: populated={len(rows)}/{len(all_entries)}")
+    for r in rows[: args.limit]:
+        flag = (
+            "OK"
+            if (r["errors"] == 0 and r["warnings"] == 0)
+            else f"err={r['errors']},warn={r['warnings']}"
+        )
+        print(
+            f"  - {r['id']}: words={r['words']} ({r['budget']}) h2={r['content_h2']} "
+            f"titles={r['visual_titles']}/{r['max_visual_titles']} min_sec={r['min_section_words']}w [{flag}]"
+        )
+    if len(rows) > args.limit:
+        print(f"  ... ({len(rows) - args.limit} more; pass --limit to expand)")
+    return 0
+
+
+def cmd_extract(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    del schema
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+    resolved = mdata.resolve(args.card_id)
+    if not resolved:
+        print(
+            f"error: card '{args.card_id}' not found in {mdata.map_dir}",
+            file=sys.stderr,
+        )
+        return 2
+    _, card, _ = resolved
+    lesson = card.get("lesson", "")
+    out_text = lesson.rstrip() + ("\n" if lesson.strip() else "")
+
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(out_text, encoding="utf-8")
+        print(
+            f"extracted {args.card_id} lesson -> {out_path} ({len(lesson.split())} words)"
+        )
+    else:
+        sys.stdout.write(out_text)
+
+    if args.widgets_out and card.get("widgets"):
+        w_path = Path(args.widgets_out)
+        w_path.parent.mkdir(parents=True, exist_ok=True)
+        w_path.write_text(dump_json(card["widgets"]), encoding="utf-8")
+        print(f"extracted {args.card_id} widgets -> {w_path}")
+    return 0
+
+
+def cmd_sync(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+
+    req_order: list[str] = schema["card_field_order"]
+    reformatted = 0
+    for _, path, card, _ in mdata.all_entries():
+        canonical = dump_json(ordered_card(card, req_order))
+        if path.read_text(encoding="utf-8") != canonical:
+            if not args.dry_run:
+                path.write_text(canonical, encoding="utf-8")
+            reformatted += 1
+
+    terms_content = "\n".join(sorted(mdata.concepts)) + ("\n" if mdata.concepts else "")
+    terms_path = mdata.map_dir / "terms.txt"
+    terms_changed = (
+        not terms_path.exists()
+        or terms_path.read_text(encoding="utf-8") != terms_content
+    )
+    if terms_changed and not args.dry_run:
+        terms_path.write_text(terms_content, encoding="utf-8")
+
+    synth_path = mdata.map_dir / "syntheses.txt"
+    synth_changed = False
+    if mdata.syntheses:
+        synth_content = "\n".join(sorted(mdata.syntheses)) + "\n"
+        synth_changed = (
+            not synth_path.exists()
+            or synth_path.read_text(encoding="utf-8") != synth_content
+        )
+        if synth_changed and not args.dry_run:
+            synth_path.write_text(synth_content, encoding="utf-8")
+    elif synth_path.exists():
+        synth_changed = True
+        if not args.dry_run:
+            synth_path.unlink()
+
+    tag = "[dry-run] " if args.dry_run else ""
+    print(
+        f"{tag}sync {mdata.map_dir.name}: concepts={len(mdata.concepts)} syntheses={len(mdata.syntheses)} "
+        f"reformatted={reformatted} terms_updated={terms_changed} syntheses_txt_updated={synth_changed}"
+    )
+    return 0
+
+
+def _compact_meta(card: dict[str, Any], kind: str) -> dict[str, Any]:
+    return {
+        "id": card.get("id"),
+        "kind": kind,
+        "title": card.get("title"),
+        "domain": card.get("domain"),
+        "role": card.get("role"),
+        "depth_tier": card.get("depth_tier"),
+        "status": card.get("status"),
+        "foundational": card.get("foundational"),
+        "description": card.get("description"),
+        "prerequisites": card.get("prerequisites", []),
+        "composed_of": card.get("composed_of", []),
+        "related": card.get("related", []),
+    }
+
+
+def pick_exemplar(card: dict[str, Any]) -> str:
+    bag = " ".join(
+        [
+            str(card.get("domain", "")),
+            " ".join(card.get("tags", [])),
+            " ".join(card.get("lesson_tags", [])),
+        ]
+    ).lower()
+    framework_keys = (
+        "tensorflow",
+        "pytorch",
+        "jax",
+        "imgui",
+        "react",
+        "vue",
+        "django",
+        "flask",
+        "framework",
+        "library",
+        "api",
+        "code-snippet",
+        "programming",
+        "python",
+        "rust",
+        "javascript",
+        "typescript",
+    )
+    math_keys = (
+        "arithmetic",
+        "math",
+        "algebra",
+        "calculus",
+        "probability",
+        "statistics",
+        "geometry",
+        "linear-algebra",
+        "math-formula",
+    )
+    if any(k in bag for k in framework_keys):
+        name = "framework-placeholder.md"
+    elif any(k in bag for k in math_keys):
+        name = "math-addition.md"
+    else:
+        name = "systems-key.md"
+    return str(SKILL_ROOT / "references" / "exemplars" / name)
+
+
+def archive_dir_for(map_dir: Path, card_id: str) -> Path:
+    return map_dir / ".archive" / card_id
+
+
+def archive_card(
+    map_dir: Path,
+    card_id: str,
+    card: dict[str, Any],
+    info: dict[str, Any] | None,
+    errors: list[str],
+    warnings: list[str],
+    *,
+    dry_run: bool = False,
+) -> Path:
+    now = datetime.now(timezone.utc)
+    stamp = now.strftime("%Y%m%dT%H%M%SZ")
+    adir = archive_dir_for(map_dir, card_id)
+    out_path = adir / f"{stamp}.json"
+    suffix = 1
+    while out_path.exists():
+        out_path = adir / f"{stamp}-{suffix}.json"
+        suffix += 1
+    payload: dict[str, Any] = {
+        "card_id": card_id,
+        "archived_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "status": card.get("status"),
+        "body_words": info["body_words"] if info else 0,
+        "word_budget": f"{info['budget'][0]}-{info['budget'][1]}"
+        if info and info["budget"]
+        else None,
+        "content_h2_count": info["content_h2_count"] if info else 0,
+        "visual_titles": info["visual_titles"] if info else 0,
+        "max_visual_titles": info["max_visual_titles"] if info else 0,
+        "errors": list(errors),
+        "warnings": list(warnings),
+        "rule_counts": rule_counts(list(errors) + list(warnings)),
+        "lesson": card.get("lesson", ""),
+    }
+    if card.get("widgets"):
+        payload["widgets"] = card["widgets"]
+    if not dry_run:
+        adir.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(dump_json(payload), encoding="utf-8")
+    return out_path
+
+
+def latest_archive_for(map_dir: Path, card_id: str) -> dict[str, Any] | None:
+    adir = archive_dir_for(map_dir, card_id)
+    if not adir.is_dir():
+        return None
+    files = sorted(adir.glob("*.json"))
+    if not files:
+        return None
+    try:
+        return json.loads(files[-1].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _format_prior_attempt(arch: dict[str, Any]) -> list[str]:
+    ts = arch.get("archived_at", "unknown")
+    words, budget = arch.get("body_words", 0), arch.get("word_budget")
+    w_str = f"{words}w/{budget}w" if budget else f"{words}w"
+    rc = arch.get("rule_counts") or rule_counts(
+        list(arch.get("errors", [])) + list(arch.get("warnings", []))
+    )
+    lines = [
+        f"PRIOR ATTEMPT (archived {ts}, {w_str}, content_h2={arch.get('content_h2_count', 0)}, "
+        f"visual_titles={arch.get('visual_titles', 0)}/{arch.get('max_visual_titles', 0)}):"
+    ]
+    for rid, cnt in rc.items():
+        lines.append(
+            f"  - {rid} (x{cnt}): {RULE_HINTS.get(rid, 'Fix this rule violation.')}"
+        )
+    return lines
+
+
+def build_context_payload(
+    map_dir: Path, card_id: str, depth: int, schema: dict[str, Any]
+) -> tuple[dict[str, Any] | None, int]:
+    mdata = load_map(map_dir)
+    if mdata.errors:
+        for e in mdata.errors:
+            print(f"ERROR: {e}", file=sys.stderr)
+        return None, 1
+    resolved = mdata.resolve(card_id)
+    if not resolved:
+        print(f"error: card '{card_id}' not found in {map_dir}", file=sys.stderr)
+        return None, 2
+    _, target, is_synth = resolved
+    target_kind = "synthesis" if is_synth else "concept"
+
+    cards_only = mdata.cards_by_id
+    layers = compute_layers(cards_only)
+    ancestor_ids = prerequisite_closure(card_id, cards_only)
+
+    neighbors: dict[str, dict[str, Any]] = {}
+    unmaterialized: set[str] = set()
+    frontier = deque([(card_id, 0)])
+    seen = {card_id}
+    while frontier:
+        cur_id, d = frontier.popleft()
+        if d >= depth:
+            continue
+        cur = cards_only[cur_id]
+        for ref in [
+            *cur.get("prerequisites", []),
+            *cur.get("composed_of", []),
+            *cur.get("related", []),
+        ]:
+            if ref in seen:
+                continue
+            seen.add(ref)
+            if ref in cards_only:
+                n_kind = "synthesis" if ref in mdata.syntheses else "concept"
+                meta = _compact_meta(cards_only[ref], n_kind)
+                meta["defined_prior"] = ref in ancestor_ids
+                meta["layer"] = layers.get(ref, 0)
+                neighbors[ref] = meta
+                frontier.append((ref, d + 1))
+            elif ref in cur.get("prerequisites", []):
+                unmaterialized.add(ref)
+
+    prior_terms = [
+        {
+            "id": pid,
+            "title": cards_only[pid].get("title"),
+            "description": cards_only[pid].get("description"),
+        }
+        for pid in topo_order(cards_only, ancestor_ids)
+        if pid in cards_only
+    ]
+    violations_now = find_term_violations(target, cards_only, layers=layers)
+
+    limits = layout_limits_from(schema)
+    budget = word_budget_for(target, schema)
+    if budget:
+        lo_s, _ = allowed_section_bounds(budget[0], limits)
+        _, hi_s = allowed_section_bounds(budget[1], limits)
+        sec_hint = f"{lo_s}-{hi_s}" if lo_s != hi_s else f"{lo_s}"
+        vt_lo, vt_hi = (
+            max_visual_titles_for(budget[0], limits),
+            max_visual_titles_for(budget[1], limits),
+        )
+        vt_hint = f"{vt_lo}-{vt_hi}" if vt_lo != vt_hi else f"{vt_lo}"
+    else:
+        sec_hint, vt_hint = "2-5", "3-12"
+
+    arch = latest_archive_for(map_dir, card_id)
+    prior_summary = None
+    if arch:
+        prior_summary = {
+            "archived_at": arch.get("archived_at"),
+            "body_words": arch.get("body_words", 0),
+            "word_budget": arch.get("word_budget"),
+            "content_h2_count": arch.get("content_h2_count", 0),
+            "visual_titles": arch.get("visual_titles", 0),
+            "max_visual_titles": arch.get("max_visual_titles", 0),
+            "rule_counts": arch.get("rule_counts")
+            or rule_counts(
+                list(arch.get("errors", [])) + list(arch.get("warnings", []))
+            ),
+        }
+
+    return {
+        "target": {
+            **{k: target.get(k) for k in schema["card_field_order"] if k != "lesson"},
+            "kind": target_kind,
+            "layer": layers.get(card_id, 0),
+            "lesson_words": len(lesson_body(target.get("lesson", "")).split())
+            if target.get("lesson")
+            else 0,
+            "word_budget": f"{budget[0]}-{budget[1]}" if budget else None,
+            "content_h2_range": sec_hint,
+            "max_visual_titles_range": vt_hint,
+            "failure_driven": "failure-driven" in target.get("lesson_tags", []),
+            "interactive_quiz": "interactive-quiz" in target.get("lesson_tags", []),
+            "exemplar": pick_exemplar(target),
+        },
+        "neighbors": neighbors,
+        "defined_prior_terms": prior_terms,
+        "term_violations_in_current_card": violations_now,
+        "unmaterialized_prerequisites": sorted(unmaterialized),
+        "prior_attempt": prior_summary,
+    }, 0
+
+
+def format_context_lines(payload: dict[str, Any]) -> list[str]:
+    t = payload["target"]
+    is_fd = bool(t.get("failure_driven"))
+    arc_line = (
+        "  arc (failure-driven): self-contained Orient (plain definition + where it lives + grounded real-scale constraint + native practitioner surface with explicit step unit & replicable action + local ingredients + minimal running cast; stop before worked attempts) -> standalone Work (1-2 complete sections: reasonable first attempt -> real-scale failure -> minimal patch -> prose why-needed; never open as a mid-example continuation) -> Generalize (formal rules + boundary case) -> Transfer & Retention (2 fresh contexts + non-case + full-sentence causal recap + explain-back; no arrow chains) -> ## References"
+        if is_fd
+        else "  arc: self-contained Orient (plain definition + where it lives + grounded constraint + native practitioner surface with explicit step unit & replicable action + local ingredients + minimal running cast) -> standalone Work (complete worked trace on the running cast + 2-3 flagged mistakes/edge cases in prose) -> Generalize (formal rules + contrasting case) -> Transfer & Retention (2 fresh contexts + non-case + full-sentence causal recap + explain-back; no arrow chains) -> ## References"
+    )
+    lines = [
+        f"TARGET [{t['kind']}, L{t['layer']}]: {t['id']} — {t['title']}",
+        f"  domain={t['domain']} role={t['role']} tier={t['depth_tier']} "
+        f"status={t['status']} foundational={t['foundational']} budget={t['word_budget']}w "
+        f"content_h2={t['content_h2_range']} max_titles={t['max_visual_titles_range']} "
+        f"failure_driven={is_fd} quiz={t['interactive_quiz']}",
+        f"  description: {t['description']}",
+        f"  tags: {', '.join(t['tags'])}",
+        f"  lesson_tags: {', '.join(t['lesson_tags'])}",
+        f"  prerequisites: {', '.join(t['prerequisites']) or '(none)'}",
+        f"  composed_of: {', '.join(t['composed_of']) or '(none)'}",
+        f"  related: {', '.join(t['related']) or '(none)'}",
+        "  term_rule: higher-layer and dependent map terms are HARD-BANNED (no gloss loophole); same/lower-layer out-of-closure terms require an explicit gloss ('term (plain meaning)') or must be avoided.",
+        arc_line,
+    ]
+    prior_terms = payload.get("defined_prior_terms") or []
+    if prior_terms:
+        lines.append(
+            "DEFINED PRIOR TERMS (already defined in prerequisites; safe to use):"
+        )
+        for pt in prior_terms:
+            lines.append(f"  - {pt['id']}: {pt['title']} — {pt['description']}")
+    else:
+        lines.append(
+            "DEFINED PRIOR TERMS: (none — use only neutral everyday language; higher-layer map terms are banned)"
+        )
+
+    if violations := payload.get("term_violations_in_current_card"):
+        lines.append("TERM VIOLATIONS IN CURRENT CARD:")
+        for hit in violations:
+            tag = (
+                "BANNED higher-layer"
+                if hit["kind"] == "banned"
+                else "UNDEFINED sibling"
+            )
+            lines.append(
+                f"  - [{tag}] {hit['term']} (card {hit['card_id']}, L{hit['term_layer']}, {hit['where']})"
+            )
+    if payload["unmaterialized_prerequisites"]:
+        lines.append(
+            f"  unmaterialized_prereqs: {', '.join(payload['unmaterialized_prerequisites'])}"
+        )
+    if payload["neighbors"]:
+        lines.append(
+            "NEIGHBORS (metadata only; defined_prior marks usable background):"
+        )
+        for nid, nm in sorted(payload["neighbors"].items()):
+            if nm.get("defined_prior"):
+                flag = "PRIOR — safe to use"
+            elif nm.get("layer", 0) > t["layer"]:
+                flag = f"BANNED (L{nm.get('layer', 0)} > L{t['layer']}) — do not use"
+            else:
+                flag = "NOT PRIOR — gloss explicitly or avoid"
+            lines.append(
+                f"  - {nid} [{nm['role']}, {nm['status']}; {flag}]: {nm['description']}"
+            )
+    if payload.get("prior_attempt"):
+        lines.extend(_format_prior_attempt(payload["prior_attempt"]))
+    return lines
+
+
+def cmd_context(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    payload, rc = build_context_payload(
+        Path(args.map_dir).resolve(), args.card_id, args.depth, schema
+    )
+    if rc != 0 or payload is None:
+        return rc
+    if args.format == "json":
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+    else:
+        print("\n".join(format_context_lines(payload)))
+    return 0
+
+
+def cmd_brief(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    map_dir = Path(args.map_dir).resolve()
+    payload, rc = build_context_payload(map_dir, args.card_id, args.depth, schema)
+    if rc != 0 or payload is None:
+        return rc
+    t = payload["target"]
+    cid, exemplar = t["id"], t["exemplar"]
+    is_fd = bool(t.get("failure_driven"))
+    synth_flag = " --synthesis" if t["kind"] == "synthesis" else ""
+    mode = getattr(args, "mode", "standard") or "standard"
+
+    if mode == "repair":
+        raw_errors = ""
+        if getattr(args, "errors_file", None):
+            raw_errors = Path(args.errors_file).read_text(encoding="utf-8").strip()
+        elif getattr(args, "errors", None):
+            raw_errors = str(args.errors).strip()
+        error_lines = [ln.strip() for ln in raw_errors.splitlines() if ln.strip()]
+        seen_rules: list[str] = []
+        for ln in error_lines:
+            rid, _ = issue_rule(ln)
+            if rid != "schema" and rid not in seen_rules:
+                seen_rules.append(rid)
+        lines = [
+            f"# Repair Brief: {cid} ({map_dir.name})",
+            "",
+            *format_context_lines(payload),
+            "",
+            "FAILURES TO FIX:",
+            *(
+                [f"- {ln}" for ln in error_lines]
+                if error_lines
+                else ["- (See errors passed by coordinator.)"]
+            ),
+            "",
+        ]
+        if seen_rules:
+            lines.append("RULE HINTS:")
+            for rid in seen_rules:
+                if hint := RULE_HINTS.get(rid):
+                    lines.append(f"- {rid}: {hint}")
+            lines.append("")
+        lines.extend(
+            [
+                "REPAIR RULES:",
+                "- Make ONLY targeted edits (`edit_file`) to fix the listed failures; NEVER rewrite the entire lesson with `write_file`.",
+                "- Do NOT manually hunt em/en dashes, plain-number backticks, filler widget lead-ins, or >75-word paragraph splits — deterministic code (`cmap.py clean` / `write` / `batch-write`) fixes those automatically.",
+                "- Focus exclusively on semantic/structural fixes: banned/undefined terms, heading length/overlap, section word floors, missing `## References`, visible code state, or widget schema mismatches.",
+                "- After applying 1-2 surgical edits, re-check once if needed and finish immediately.",
+            ]
+        )
+        print("\n".join(lines))
+        return 0
+
+    work_rule = (
+        "- SELF-CONTAINED SECTIONS & FAILURE-DRIVEN Work: stop Orient after declaring the native surface, ingredients, and running cast (no half-started worked example or cliffhanger hand-off). Every ## section must open on its own feet (never 'Now insert the remaining...' or 'Continuing from above...'). Inside 1-2 standalone Work sections, run the complete arc: reasonable first attempt working on a small case -> push under real pressure until it breaks causally -> apply the smallest repair -> state naturally in prose why each piece exists and what breaks without it. Never use 'Stage N' headings, repeated '*Why needed:*' labels, or bulleted '**Term** — ...' dumps."
+        if is_fd
+        else "- SELF-CONTAINED SECTIONS & Work: stop Orient after declaring the native surface, ingredients, and running cast. Every ## section must open on its own feet (never as a continuation of the previous section). Work walks through one complete worked trace on the running cast in flowing prose with exact intermediate values and 2-3 realistic mistakes or edge cases, flagged and repaired immediately."
+    )
+    rules_block = [
+        "WRITING RULES (do not load SKILL.md or /personal-prose):",
+        "- Start directly at Section 1 '## <Heading>'; end with '## References' (visible URLs or neutral lookup keywords).",
+        "- SITUATED DEFINITION-FIRST & NATIVE SURFACE: sentence 1 gives a plain-language definition naming what the concept is, where it lives in real systems/domains, and what it answers. Ground any scale/resource constraint with real numbers (never unexplained arbitrary caps like an unmotivated '16 MB limit'), show the concept on its native practitioner surface (hex/address dump, bit array, minimal code/command, or numeric table) without invented side props or substitute outside-world analogies, explicitly state the unit of one step and how position/state is observed (e.g., byte-addressed +1 = 8 bits, not 1 bit), and show one concrete replicable operation. Natural phrasing and brief optional side analogies after the native view are allowed; fictional characters, plots, and extended allegories are banned.",
+        "- MINIMAL RUNNING CAST (single-axis complexity): declare one small, stripped-down domain cast in Section 1 and reuse it across every section; ban unrelated cross-domain baggage (e.g., no unit conversions like Wh/mWh in an arithmetic card). Introduce harder edge cases only after the clean core works.",
+        work_rule,
+        "- READING ERGONOMICS & PUNCTUATION: avoid em/en dashes, keep paragraphs concise (1-3 short sentences, <=75 words), bold 1-2 load-bearing phrases per block, reserve inline backticks for real code/hex/identifiers (not plain numbers like 8 or 50 GB), and use bullets for 3+ parallel items. Note: `cmap.py write` / `batch-write` auto-cleans stray em/en dashes, plain-number backticks, filler widget lead-ins, and >75w paragraphs in code.",
+        "- Every heading <=8 words, one idea, zero ': ' or ' -- ' double titles, zero boilerplate or 'Stage N' labels, zero bare card-title echoes, <60% stem overlap; >=140w (>=110w on short foundational cards) and >=2 prose paragraphs per content ## section.",
+        "- Generalize pairs formal rules/API contract with a concrete contrasting boundary case; Transfer & Retention uses 2 varied fresh contexts + 1 look-alike non-case + a short full-sentence causal recap paragraph (NO condensed A -> B -> C arrow chains) and an explain-it-back self-check.",
+        "- Widgets (optional): stepper (cells | hex-grid | trace | graph) uses a plain 3-5 word task title ('<Verb> <object>'), short 2-4 word action step labels (max 5w, for named Next/Prev footer buttons; never 'Step N'/'Stage N'), an optional 1-line expr strip showing the exact input and result above the stage, optional kind ('attempt'|'failure'|'patch'|'normal'), and a <=35w causal note; NEVER write filler lead-ins like 'Step through ... below.' right before ::widget[...]. Opt-in quiz items probe what breaks without key pieces.",
+        "- Callouts optional and sparse (0-2 default, >=40w); no ####+ headings; no standalone bold pseudo-headings; no slop phrases ('In this section', 'delve', 'It is not X, it is Y').",
+        "- Zero unshown leaps (anti-curse-of-knowledge): unpack unfamiliar objects, operations, representations, and derivations at the point of use:",
+        "    Code:  a = [1, 2]; b = [3]; a.append(b) -> a == [1, 2, [3]] (nested, not extended); b.append(4) -> a == [1, 2, [3, 4]] (aliased).",
+        "    Data:  258 as 16 bits = 0x0102 -> big-endian, increasing addresses [0x01, 0x02]; little-endian [0x02, 0x01].",
+        "    Math:  sqrt(12) = sqrt(4 * 3) [factor 4] = sqrt(4) * sqrt(3) [product rule for nonnegative factors] = 2 * sqrt(3) [sqrt(4) = 2].",
+        "- Term grounding (strict, blocks --strict): higher-layer and dependent map terms are HARD-BANNED even with a gloss — use neutral everyday examples instead. Same/lower-layer non-prerequisite terms require an explicit gloss ('term (two-or-more-word meaning)') or must be avoided.",
+        "- Link only to declared prerequisites, related ids, or existing cards via [[card-id]].",
+    ]
+
+    if mode == "draft":
+        lines = [
+            f"# Wave-1 Single-Shot Draft Brief: {cid} ({map_dir.name})",
+            "",
+            *format_context_lines(payload),
+            "",
+            *rules_block,
+            "",
+            "SHAPE EXAMPLE (match this compact rhythm; start directly at Section 1):",
+            "  ## <Specific Action Heading <=8w>",
+            "  **Definition verdict first** in 1-3 short sentences naming what it is, where it lives, and what it answers.",
+            "  Concrete native surface (hex/table/code with `# state == ...` comments) and one minimal running cast.",
+            "  - **Parallel item:** short plain-language point.",
+            "  ## References",
+            "  - Primary Source (Year). *Title.* https://example.org/spec (or neutral lookup keywords)",
+            "",
+            "WORKFLOW (SINGLE-SHOT — NO PLAN LINT, NO READ LOOP, NO LINT LOOP):",
+            "1. Do NOT read extra files or run shell commands.",
+            "2. Write the complete lesson Markdown once (and optional widgets JSON if you embed ::widget[<id>]) to the target draft path.",
+            "3. Stop immediately and return the output path(s). Deterministic code will clean mechanical formatting and run batch strict validation; only failing cards enter Wave-2 surgical repair.",
+        ]
+    else:
+        lines = [
+            f"# Writer Brief: {cid} ({map_dir.name})",
+            "",
+            *format_context_lines(payload),
+            "",
+            f"EXEMPLAR (optional reference for rhythm): {exemplar}",
+            "",
+            *rules_block,
+            "",
+            "WORKFLOW:",
+            "1. Optional pre-check (skip on straightforward cards; useful on retries/complex cards): pipe a short plan with '- ## <Heading> (~<words>w)' section lines to:",
+            f"   python3 scripts/cmap.py lint {args.map_dir} --card {cid} --plan --stdin --strict",
+            "2. Write the lesson Markdown once to a temporary file and commit it through the auto-cleaning validator:",
+            f"   python3 scripts/cmap.py write {args.map_dir} {cid}{synth_flag} --lesson-file <tmp.md> --strict",
+            "3. If `write` reports a remaining structural or term error, patch ONLY the failing lines with `edit_file` (never rewrite the full file) and re-run `write`.",
+            "4. Reply with one line: card id, body word count, and any REVIEW/WARN lines.",
+        ]
+    print("\n".join(lines))
+    return 0
+
+
+def cmd_queue(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+    cards = mdata.cards_by_id
+    paths = {k: p for k, p, _, _ in mdata.all_entries()}
+    statuses = Counter(c.get("status") for c in cards.values())
+    unmaterialized = Counter(
+        p for c in cards.values() for p in c.get("prerequisites", []) if p not in cards
+    )
+
+    if args.mode == "unmaterialized":
+        print(
+            f"queue {mdata.map_dir.name}: unmaterialized prerequisites = {len(unmaterialized)}"
+        )
+        for pid, cnt in unmaterialized.most_common(args.limit):
+            print(f"  {pid} (referenced by {cnt} card(s))")
+        return 0
+
+    subset: set[str] | None = None
+    if args.target:
+        if args.target not in cards:
+            print(
+                f"error: target '{args.target}' not found in {mdata.map_dir}",
+                file=sys.stderr,
+            )
+            return 2
+        subset = {args.target} | (prerequisite_closure(args.target, cards) & set(cards))
+
+    ordered = topo_order(cards, subset)
+    layers = compute_layers(cards)
+    selected: list[str] = []
+    layout_counts: dict[str, tuple[int, int]] = {}
+    rule_hist: Counter[str] = Counter()
+    review_only_count = 0
+
+    for cid in ordered:
+        c = cards[cid]
+        if args.mode == "skeleton" and c.get("status") == "skeleton":
+            selected.append(cid)
+        elif args.mode == "under-budget" and c.get("status") == "generated":
+            b = word_budget_for(c, schema)
+            if b and len(lesson_body(c.get("lesson", "")).split()) < b[0]:
+                selected.append(cid)
+        elif args.mode in ("layout", "review") and c.get("status") in (
+            "generated",
+            "edited",
+        ):
+            rel = str(paths[cid].relative_to(mdata.map_dir))
+            c_err, c_warn, _, _ = validate_single_card(
+                cid,
+                c,
+                rel,
+                cid in mdata.synthesis_ids,
+                schema,
+                mdata.concept_ids,
+                mdata.synthesis_ids,
+                cards,
+                layers,
+            )
+            if args.mode == "layout":
+                if needs_rewrite(c_err, c_warn):
+                    selected.append(cid)
+                    layout_counts[cid] = (len(c_err), len(c_warn))
+                    for msg in c_err + c_warn:
+                        rule_hist[issue_rule(msg)[0]] += 1
+                elif any(is_length_issue(w) for w in c_warn):
+                    review_only_count += 1
+            elif not needs_rewrite(c_err, c_warn) and any(
+                is_length_issue(w) for w in c_warn
+            ):
+                selected.append(cid)
+                layout_counts[cid] = (0, len(c_warn))
+                for msg in c_warn:
+                    rule_hist[issue_rule(msg)[0]] += 1
+        elif args.mode == "all":
+            selected.append(cid)
+
+    print(
+        f"queue {mdata.map_dir.name}: concepts={len(mdata.concepts)} syntheses={len(mdata.syntheses)} "
+        f"statuses={dict(statuses)} unmaterialized_prereqs={len(unmaterialized)}"
+    )
+    if args.by_rule:
+        print(f"rule breakdown ({args.mode}, {len(selected)} matching card(s)):")
+        for rid, cnt in rule_hist.most_common():
+            print(f"  {cnt:4d}  {rid:<24s} {RULE_HINTS.get(rid, '')}")
+        if review_only_count:
+            print(
+                f"  (plus {review_only_count} length-only review card(s); run --mode review to list)"
+            )
+        return 0
+
+    print(f"matching ({args.mode}, bottom-up topological order): {len(selected)}")
+    for cid in selected[: args.limit]:
+        c = cards[cid]
+        kind = "synthesis" if cid in mdata.syntheses else "concept"
+        b = word_budget_for(c, schema)
+        extra = ""
+        if c.get("status") in ("generated", "edited"):
+            w = len(lesson_body(c.get("lesson", "")).split())
+            extra = f" words={w}/{b[0]}-{b[1]}" if b else f" words={w}"
+        if cid in layout_counts:
+            ec, wc = layout_counts[cid]
+            extra += f" err={ec} warn={wc}"
+        print(
+            f"  - {cid} [{kind}, L{layers.get(cid, 0)}, {c.get('role')}, {c.get('status')}{extra}]"
+        )
+    if len(selected) > args.limit:
+        print(f"  ... ({len(selected) - args.limit} more)")
+    if review_only_count:
+        print(
+            f"length-only review candidates: {review_only_count} (run --mode review to inspect)"
+        )
+    return 0
+
+
+def build_skeleton_card_dict(
+    card_id: str,
+    title: str,
+    domain: str,
+    description: str,
+    role: str,
+    tier: str,
+    tags: list[str],
+    lesson_tags: list[str],
+    prereqs: list[str],
+    composed_of: list[str],
+    related: list[str],
+    out_of_scope: bool,
+    synthesis: bool,
+    interactive_quiz: bool,
+    schema: dict[str, Any],
+) -> dict[str, Any]:
+    merged_prereqs = list(dict.fromkeys([*prereqs, *composed_of]))
+    merged_tags = (
+        ["synthesis", *tags] if (synthesis and "synthesis" not in tags) else list(tags)
+    )
+    resolved_role = "composite" if (synthesis and not role) else (role or "primitive")
+    if lesson_tags:
+        merged_ltags = list(lesson_tags)
+    else:
+        merged_ltags = ["mental-model", "worked-example"]
+        if synthesis or resolved_role in ("composite", "representation", "constraint"):
+            merged_ltags.append("failure-driven")
+    if interactive_quiz and "interactive-quiz" not in merged_ltags:
+        merged_ltags.append("interactive-quiz")
+    return ordered_card(
+        {
+            "id": card_id,
+            "title": title,
+            "domain": domain,
+            "description": description,
+            "role": resolved_role,
+            "depth_tier": tier,
+            "in_scope": not out_of_scope,
+            "foundational": len(merged_prereqs) == 0,
+            "status": "skeleton",
+            "tags": merged_tags,
+            "lesson_tags": merged_ltags,
+            "prerequisites": merged_prereqs,
+            "composed_of": list(composed_of),
+            "related": list(related),
+            "lesson": "",
+        },
+        schema["card_field_order"],
+    )
+
+
+def cmd_scaffold(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    map_dir = Path(args.map_dir).resolve()
+    out_dir = map_dir / ("syntheses" if args.synthesis else "concepts")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{args.card_id}.json"
+    if out_path.exists() and not args.force:
+        print(
+            f"error: {out_path} already exists (pass --force to overwrite)",
+            file=sys.stderr,
+        )
+        return 1
+
+    ordered = build_skeleton_card_dict(
+        args.card_id,
+        args.title,
+        args.domain,
+        args.description,
+        args.role,
+        args.tier,
+        parse_csv(args.tags),
+        parse_csv(args.lesson_tags),
+        parse_csv(args.prereqs),
+        parse_csv(args.composed_of),
+        parse_csv(args.related),
+        args.out_of_scope,
+        args.synthesis,
+        False,
+        schema,
+    )
+    out_path.write_text(dump_json(ordered), encoding="utf-8")
+    cmd_sync(argparse.Namespace(map_dir=str(map_dir), dry_run=False), schema)
+    return cmd_validate(
+        argparse.Namespace(
+            map_dir=str(map_dir),
+            card=args.card_id,
+            strict=False,
+            json=False,
+            max_issues=20,
+        ),
+        schema,
+    )
+
+
+def parse_batch_records(raw_text: str, fmt: str) -> list[dict[str, Any]]:
+    stripped = raw_text.strip()
+    if not stripped:
+        return []
+    detected = (
+        ("jsonl" if stripped.startswith(("[", "{")) else "tsv")
+        if fmt == "auto"
+        else fmt
+    )
+    if detected == "jsonl":
+        if stripped.startswith("["):
+            parsed = json.loads(stripped)
+            if not isinstance(parsed, list):
+                raise ValueError("JSON batch input starting with '[' must be a list")
+            return [dict(item) for item in parsed]
+        records: list[dict[str, Any]] = []
+        for lineno, line in enumerate(stripped.splitlines(), start=1):
+            if not (ln := line.strip()) or ln.startswith("#"):
+                continue
+            obj = json.loads(ln)
+            if not isinstance(obj, dict):
+                raise ValueError(f"line {lineno}: expected JSON object")
+            records.append(obj)
+        return records
+
+    records = []
+    for lineno, line in enumerate(raw_text.splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = [c.strip() for c in line.split("\t")]
+        if (
+            (lineno == 1 or not records)
+            and len(cols) >= 4
+            and cols[0].lower() == "id"
+            and cols[1].lower() == "title"
+        ):
+            continue
+        if len(cols) < 5:
+            raise ValueError(
+                f"TSV line {lineno}: expected at least 5 tab-separated columns, got {len(cols)}"
+            )
+        cols += [""] * max(0, 9 - len(cols))
+        records.append(
+            {
+                "id": cols[0],
+                "title": cols[1],
+                "role": cols[2],
+                "description": cols[3],
+                "tags": cols[4],
+                "lesson_tags": cols[5],
+                "prerequisites": cols[6],
+                "composed_of": cols[7],
+                "related": cols[8],
+            }
+        )
+    return records
+
+
+def cmd_scaffold_batch(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    raw_text, irc = _read_text_input(args.from_file, args.stdin, "--from")
+    if raw_text is None:
+        return irc
+    try:
+        records = parse_batch_records(raw_text, args.format)
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(f"error parsing batch spec: {exc}", file=sys.stderr)
+        return 2
+    if not records:
+        print("error: batch spec contains zero card records", file=sys.stderr)
+        return 2
+
+    map_dir = Path(args.map_dir).resolve()
+    (map_dir / "concepts").mkdir(parents=True, exist_ok=True)
+    staged: list[tuple[Path, dict[str, Any]]] = []
+    for idx, rec in enumerate(records, start=1):
+        cid, title = str(rec.get("id", "")).strip(), str(rec.get("title", "")).strip()
+        domain = str(rec.get("domain") or args.domain or "").strip()
+        desc = str(rec.get("description", "")).strip()
+        if not (cid and title and domain and desc):
+            print(
+                f"error: record #{idx} ({cid or 'unnamed'}) missing required id, title, domain, or description",
+                file=sys.stderr,
+            )
+            return 2
+        is_synth = bool(rec.get("synthesis", False))
+        out_dir = map_dir / ("syntheses" if is_synth else "concepts")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / f"{cid}.json"
+        if out_path.exists() and not args.force:
+            print(
+                f"error: {out_path} already exists (pass --force to overwrite)",
+                file=sys.stderr,
+            )
+            return 1
+        out_of_scope = (
+            (not bool(rec["in_scope"]))
+            if "in_scope" in rec
+            else bool(args.out_of_scope)
+        )
+        card = build_skeleton_card_dict(
+            cid,
+            title,
+            domain,
+            desc,
+            str(rec.get("role") or "primitive").strip(),
+            str(rec.get("depth_tier") or rec.get("tier") or args.tier).strip(),
+            parse_csv(rec.get("tags")),
+            parse_csv(rec.get("lesson_tags")),
+            parse_csv(
+                rec["prerequisites"] if "prerequisites" in rec else rec.get("prereqs")
+            ),
+            parse_csv(rec.get("composed_of")),
+            parse_csv(rec.get("related")),
+            out_of_scope,
+            is_synth,
+            bool(args.interactive_quiz),
+            schema,
+        )
+        staged.append((out_path, card))
+
+    for out_path, card in staged:
+        out_path.write_text(dump_json(card), encoding="utf-8")
+    print(f"scaffold-batch {map_dir.name}: wrote {len(staged)} skeleton card(s)")
+    cmd_sync(argparse.Namespace(map_dir=str(map_dir), dry_run=False), schema)
+    return cmd_validate(
+        argparse.Namespace(
+            map_dir=str(map_dir), card=None, strict=False, json=False, max_issues=30
+        ),
+        schema,
+    )
+
+
+def cmd_reset(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    if not args.card_ids and not args.failing and not args.all:
+        print("error: specify card id(s), --failing, or --all", file=sys.stderr)
+        return 2
+    if args.failing and args.all:
+        print("error: --failing and --all are mutually exclusive", file=sys.stderr)
+        return 2
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+
+    if args.card_ids:
+        candidates = []
+        for cid in args.card_ids:
+            resolved = mdata.resolve(cid)
+            if not resolved:
+                print(
+                    f"error: card '{cid}' not found in {mdata.map_dir}", file=sys.stderr
+                )
+                return 2
+            candidates.append((cid, *resolved))
+    else:
+        candidates = mdata.all_entries()
+
+    cards_by_id = mdata.cards_by_id
+    layers = compute_layers(cards_by_id)
+    reset_done: list[tuple[str, str, int, int]] = []
+    skipped_edited: list[str] = []
+    skipped_skeleton: list[str] = []
+    review_only: list[tuple[str, int, str]] = []
+
+    for cid, path, card, is_synth in candidates:
+        status, lesson = card.get("status"), card.get("lesson", "")
+        widgets = card.get("widgets") if isinstance(card.get("widgets"), dict) else {}
+        if status == "skeleton" and not lesson.strip() and not widgets:
+            if args.card_ids:
+                skipped_skeleton.append(cid)
+            continue
+
+        rel = str(path.relative_to(mdata.map_dir))
+        c_err, c_warn, _, info = validate_single_card(
+            cid,
+            card,
+            rel,
+            is_synth,
+            schema,
+            mdata.concept_ids,
+            mdata.synthesis_ids,
+            cards_by_id,
+            layers,
+        )
+        if args.failing and not needs_rewrite(c_err, c_warn):
+            if any(is_length_issue(w) for w in c_warn):
+                b = info["budget"] if info else None
+                review_only.append(
+                    (
+                        cid,
+                        info["body_words"] if info else 0,
+                        f"{b[0]}-{b[1]}w" if b else "n/a",
+                    )
+                )
+            continue
+        if status == "edited" and not args.force:
+            skipped_edited.append(cid)
+            continue
+
+        arch_path = archive_card(
+            mdata.map_dir, cid, card, info, c_err, c_warn, dry_run=args.dry_run
+        )
+        if not args.dry_run:
+            skeleton = dict(card, status="skeleton", lesson="")
+            skeleton.pop("widgets", None)
+            path.write_text(
+                dump_json(ordered_card(skeleton, schema["card_field_order"])),
+                encoding="utf-8",
+            )
+        reset_done.append(
+            (cid, str(arch_path.relative_to(mdata.map_dir)), len(c_err), len(c_warn))
+        )
+
+    tag = "[dry-run] " if args.dry_run else ""
+    print(
+        f"{tag}reset {mdata.map_dir.name}: reset={len(reset_done)} skipped_edited={len(skipped_edited)} review_only={len(review_only)}"
+    )
+    for cid, rel_arch, ec, wc in reset_done[: args.limit]:
+        print(f"  - {cid} -> {rel_arch} (err={ec} warn={wc})")
+    if len(reset_done) > args.limit:
+        print(f"  ... ({len(reset_done) - args.limit} more)")
+    if skipped_edited:
+        print(
+            f"  skipped status=edited ({len(skipped_edited)}; pass --force to include): {', '.join(skipped_edited[:15])}"
+        )
+    if skipped_skeleton:
+        print(f"  already skeleton: {', '.join(skipped_skeleton[:15])}")
+    if review_only:
+        print(
+            f"REVIEW REPORT (length-only warnings, not reset; {len(review_only)} card(s)):"
+        )
+        for cid, words, b_str in review_only[: args.limit]:
+            print(f"  - {cid}: {words}w (budget {b_str})")
+    return 0
+
+
+def cmd_delete(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    if bool(args.lessons) == bool(args.cards):
+        print("error: choose exactly one of --lessons or --cards", file=sys.stderr)
+        return 2
+    if args.all and args.targets:
+        print(
+            "error: --all cannot be combined with target ids or paths", file=sys.stderr
+        )
+        return 2
+    if not args.all and not args.targets:
+        print("error: specify target card ids/paths or --all", file=sys.stderr)
+        return 2
+    if args.prune_references and not args.cards:
+        print("error: --prune-references is only valid with --cards", file=sys.stderr)
+        return 2
+    if args.dry_run and args.yes:
+        print("error: --dry-run and --yes are mutually exclusive", file=sys.stderr)
+        return 2
+
+    dry_run = args.dry_run or not args.yes
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+
+    entries = {cid: (p, c, is_s) for cid, p, c, is_s in mdata.all_entries()}
+    if args.all:
+        selected = dict(entries)
+    else:
+        paths_to_ids = {p.resolve(): cid for cid, (p, _, _) in entries.items()}
+        selected = {}
+        for target in args.targets:
+            candidate = target if target in entries else None
+            if candidate is None:
+                tp = Path(target)
+                rpath = (
+                    tp.resolve()
+                    if tp.is_absolute()
+                    else (
+                        (mdata.map_dir / tp).resolve()
+                        if ("/" in target or "\\" in target or target.endswith(".json"))
+                        else None
+                    )
+                )
+                candidate = paths_to_ids.get(rpath) if rpath is not None else None
+            if candidate is None:
+                print(
+                    f"error: target '{target}' is not a card id or card JSON path in {mdata.map_dir}",
+                    file=sys.stderr,
+                )
+                return 2
+            selected[candidate] = entries[candidate]
+
+    if args.cards:
+        removed_ids = set(selected)
+        inbound: list[tuple[str, str, str]] = []
+        for cid, (path, card, _) in entries.items():
+            if cid in removed_ids:
+                continue
+            rel = str(path.relative_to(mdata.map_dir))
+            for field in ("prerequisites", "composed_of", "related"):
+                vals = card.get(field, [])
+                if isinstance(vals, list):
+                    for v in vals:
+                        if isinstance(v, str) and v in removed_ids:
+                            inbound.append((rel, field, v))
+            lesson = card.get("lesson", "")
+            if isinstance(lesson, str):
+                for tid in sorted(removed_ids):
+                    if re.search(rf"\[\[{re.escape(tid)}(?:\|[^\]]+)?\]\]", lesson):
+                        inbound.append((rel, "lesson wikilink", tid))
+        if inbound and not args.prune_references:
+            print(
+                "error: selected card(s) are referenced by remaining cards; use --prune-references to remove those links:",
+                file=sys.stderr,
+            )
+            for rel, field, tid in inbound[:30]:
+                print(f"  {rel}: {field} -> {tid}", file=sys.stderr)
+            if len(inbound) > 30:
+                print(f"  ... ({len(inbound) - 30} more)", file=sys.stderr)
+            return 1
+
+    reference_updates: dict[Path, dict[str, Any]] = {}
+    if args.cards and args.prune_references:
+        for cid, (path, card, is_synth) in entries.items():
+            if cid in selected:
+                continue
+            updated = dict(card)
+            changed = False
+            for field in ("prerequisites", "composed_of", "related"):
+                vals = card.get(field, [])
+                if isinstance(vals, list):
+                    filtered = [
+                        v for v in vals if not (isinstance(v, str) and v in selected)
+                    ]
+                    if filtered != vals:
+                        updated[field] = filtered
+                        changed = True
+            if is_synth and len(updated.get("composed_of", [])) < 2:
+                print(
+                    f"error: pruning would leave synthesis card '{cid}' with <2 composed_of entries; delete '{cid}' as well",
+                    file=sys.stderr,
+                )
+                return 1
+            if "prerequisites" in updated and not is_synth:
+                updated["foundational"] = not bool(updated["prerequisites"])
+            lesson = card.get("lesson", "")
+            if isinstance(lesson, str) and lesson:
+                for tid, (_, tcard, _) in selected.items():
+                    title = str(tcard.get("title", tid))
+                    lesson = re.sub(
+                        rf"\[\[{re.escape(tid)}(?:\|([^\]]+))?\]\]",
+                        lambda m, fb=title: m.group(1) or fb,
+                        lesson,
+                    )
+                if lesson != card.get("lesson", ""):
+                    updated["lesson"] = lesson
+                    changed = True
+            if changed:
+                reference_updates[path] = updated
+
+    tag = "[dry-run] " if dry_run else ""
+    if args.lessons:
+        affected = [
+            cid
+            for cid, (_, c, _) in selected.items()
+            if (isinstance(c.get("lesson"), str) and c["lesson"].strip())
+            or c.get("widgets")
+        ]
+        print(f"{tag}delete lessons {mdata.map_dir.name}: cleared={len(affected)}")
+        for cid in affected:
+            print(f"  - {selected[cid][0].relative_to(mdata.map_dir)}")
+        if not dry_run:
+            for cid in affected:
+                path, card, _ = selected[cid]
+                updated = dict(card, lesson="", status="skeleton")
+                updated.pop("widgets", None)
+                path.write_text(
+                    dump_json(ordered_card(updated, schema["card_field_order"])),
+                    encoding="utf-8",
+                )
+        return 0
+
+    print(
+        f"{tag}delete cards {mdata.map_dir.name}: deleted={len(selected)} references_pruned={len(reference_updates)}"
+    )
+    for cid, (path, _, _) in sorted(selected.items()):
+        print(f"  - {cid} ({path.relative_to(mdata.map_dir)})")
+    if not dry_run:
+        for path, card in reference_updates.items():
+            path.write_text(
+                dump_json(ordered_card(card, schema["card_field_order"])),
+                encoding="utf-8",
+            )
+        for path, _, _ in selected.values():
+            path.unlink()
+        rem_concepts = sorted(mdata.concept_ids - set(selected))
+        (mdata.map_dir / "terms.txt").write_text(
+            "\n".join(rem_concepts) + ("\n" if rem_concepts else ""), encoding="utf-8"
+        )
+        rem_synths = sorted(mdata.synthesis_ids - set(selected))
+        spath = mdata.map_dir / "syntheses.txt"
+        if rem_synths:
+            spath.write_text("\n".join(rem_synths) + "\n", encoding="utf-8")
+        elif spath.exists():
+            spath.unlink()
+    return 0
+
+
+def cmd_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+
+    if args.synthesis:
+        card_path = mdata.map_dir / "syntheses" / f"{args.card_id}.json"
+        is_synth = True
+        if not card_path.exists():
+            print(f"error: synthesis card not found at {card_path}", file=sys.stderr)
+            return 2
+    else:
+        resolved = mdata.resolve(args.card_id)
+        if not resolved:
+            print(
+                f"error: card '{args.card_id}' not found in {mdata.map_dir}",
+                file=sys.stderr,
+            )
+            return 2
+        card_path, _, is_synth = resolved
+
+    card = json.loads(card_path.read_text(encoding="utf-8"))
+    if card.get("status") == "edited" and not args.force:
+        print(
+            f"error: {card_path.name} has status 'edited'; pass --force to overwrite",
+            file=sys.stderr,
+        )
+        return 1
+
+    lesson_text, irc = _read_text_input(args.lesson_file, args.stdin, "--lesson-file")
+    if lesson_text is None:
+        return irc
+    lesson_text = lesson_text.strip()
+
+    widgets_obj: dict[str, Any] | None = None
+    has_widgets_update = False
+    if args.widgets_file:
+        widgets_obj = json.loads(Path(args.widgets_file).read_text(encoding="utf-8"))
+        has_widgets_update = True
+    elif not args.clear_widgets and isinstance(card.get("widgets"), dict):
+        widgets_obj = card.get("widgets")
+
+    limits = layout_limits_from(schema)
+    clean_note = ""
+    if not getattr(args, "no_clean", False):
+        lesson_text, cleaned_widgets, creport = clean_lesson(
+            lesson_text,
+            widgets_obj,
+            max_paragraph_words=int(limits.get("max_paragraph_words", 75)),
+        )
+        if creport.total_fixes:
+            clean_note = creport.summary_str()
+            if widgets_obj is not None:
+                widgets_obj = cleaned_widgets
+                has_widgets_update = True
+
+    candidate = dict(card)
+    candidate["lesson"] = lesson_text
+    candidate["status"] = "edited" if card.get("status") == "edited" else "generated"
+    if args.clear_widgets:
+        candidate.pop("widgets", None)
+    elif has_widgets_update:
+        if widgets_obj:
+            candidate["widgets"] = widgets_obj
+        else:
+            candidate.pop("widgets", None)
+
+    ordered = ordered_card(candidate, schema["card_field_order"])
+    rel = str(card_path.relative_to(mdata.map_dir))
+    cards_by_id = mdata.cards_by_id
+    cards_by_id[args.card_id] = ordered
+
+    errors, warnings, _, info = validate_single_card(
+        args.card_id,
+        ordered,
+        rel,
+        is_synth,
+        schema,
+        mdata.concept_ids,
+        mdata.synthesis_ids,
+        cards_by_id,
+    )
+    eff_errors, eff_warnings = split_strict(errors, warnings, args.strict)
+    if eff_errors:
+        print(
+            f"write ABORTED for {args.card_id}: validation failed before touching disk "
+            f"(errors={len(eff_errors)} warnings={len(eff_warnings)})",
+            file=sys.stderr,
+        )
+        if clean_note:
+            print(f"  auto-cleaned: {clean_note}", file=sys.stderr)
+        for e in eff_errors[:25]:
+            print(f"  ERROR: {e}", file=sys.stderr)
+        for w in eff_warnings[:25]:
+            print(f"  {issue_label(w, False)} {w}", file=sys.stderr)
+        return 1
+
+    w_cnt = info["body_words"] if info else 0
+    h2_cnt = info["content_h2_count"] if info else 0
+    vt = info["visual_titles"] if info else 0
+    vt_max = info["max_visual_titles"] if info else 0
+    clean_suffix = f" cleaned=({clean_note})" if clean_note else ""
+    if args.dry_run:
+        print(
+            f"[dry-run] write {args.card_id}: valid (words={w_cnt}, content_h2={h2_cnt}, visual_titles={vt}/{vt_max}, warnings={len(eff_warnings)}{clean_suffix})"
+        )
+    else:
+        card_path.write_text(dump_json(ordered), encoding="utf-8")
+        print(
+            f"wrote {rel}: status={ordered['status']} words={w_cnt} content_h2={h2_cnt} visual_titles={vt}/{vt_max} warnings={len(eff_warnings)}{clean_suffix}"
+        )
+    for w in eff_warnings[:20]:
+        print(f"  {issue_label(w, False)} {w}")
+    return 0
+
+
+def cmd_clean(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    limits = layout_limits_from(schema)
+    max_pw = int(limits.get("max_paragraph_words", 75))
+
+    # Standalone file mode: clean a draft Markdown file (and optional widgets JSON)
+    if args.lesson_file:
+        lpath = Path(args.lesson_file)
+        if not lpath.exists():
+            print(f"error: lesson file not found: {lpath}", file=sys.stderr)
+            return 2
+        lesson = lpath.read_text(encoding="utf-8")
+        widgets: dict[str, Any] | None = None
+        wpath = Path(args.widgets_file) if args.widgets_file else None
+        if wpath:
+            if not wpath.exists():
+                print(f"error: widgets file not found: {wpath}", file=sys.stderr)
+                return 2
+            widgets = json.loads(wpath.read_text(encoding="utf-8"))
+        cleaned_lesson, cleaned_widgets, report = clean_lesson(
+            lesson, widgets, max_paragraph_words=max_pw
+        )
+        if not args.dry_run:
+            if args.in_place:
+                lpath.write_text(cleaned_lesson + "\n", encoding="utf-8")
+                if wpath and cleaned_widgets is not None:
+                    wpath.write_text(dump_json(cleaned_widgets), encoding="utf-8")
+            elif args.output:
+                Path(args.output).write_text(cleaned_lesson + "\n", encoding="utf-8")
+                if args.widgets_out and cleaned_widgets is not None:
+                    Path(args.widgets_out).write_text(
+                        dump_json(cleaned_widgets), encoding="utf-8"
+                    )
+            elif not args.json:
+                sys.stdout.write(cleaned_lesson + "\n")
+                return 0
+        if args.json:
+            print(json.dumps({"lesson_file": str(lpath), **report.to_dict()}, indent=2))
+        else:
+            tag = "[dry-run] " if args.dry_run else ""
+            print(f"{tag}clean {lpath.name}: {report.summary_str()}")
+        return 0
+
+    # Map mode: clean populated cards in <map_dir>
+    if not args.card_ids and not args.all:
+        print(
+            "error: specify card id(s), --all, or --lesson-file <path>",
+            file=sys.stderr,
+        )
+        return 2
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+
+    if args.card_ids:
+        targets = []
+        for cid in args.card_ids:
+            resolved = mdata.resolve(cid)
+            if not resolved:
+                print(
+                    f"error: card '{cid}' not found in {mdata.map_dir}",
+                    file=sys.stderr,
+                )
+                return 2
+            targets.append((cid, *resolved))
+    else:
+        targets = mdata.all_entries()
+
+    changed_cards: list[dict[str, Any]] = []
+    skipped_edited: list[str] = []
+    totals: Counter[str] = Counter()
+
+    for cid, path, card, _ in targets:
+        lesson = card.get("lesson", "")
+        if not isinstance(lesson, str) or not lesson.strip():
+            continue
+        if card.get("status") == "edited" and not args.force:
+            skipped_edited.append(cid)
+            continue
+        widgets = card.get("widgets") if isinstance(card.get("widgets"), dict) else None
+        cleaned_lesson, cleaned_widgets, report = clean_lesson(
+            lesson, widgets, max_paragraph_words=max_pw
+        )
+        if report.total_fixes == 0 and cleaned_lesson == lesson:
+            continue
+        if not args.dry_run:
+            updated = dict(card)
+            updated["lesson"] = cleaned_lesson
+            if widgets is not None and cleaned_widgets is not None:
+                updated["widgets"] = cleaned_widgets
+            path.write_text(
+                dump_json(ordered_card(updated, schema["card_field_order"])),
+                encoding="utf-8",
+            )
+        rdict = report.to_dict()
+        for k, v in rdict.items():
+            totals[k] += v
+        changed_cards.append({"card_id": cid, "summary": report.summary_str(), **rdict})
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "map": mdata.map_dir.name,
+                    "dry_run": bool(args.dry_run),
+                    "changed": len(changed_cards),
+                    "skipped_edited": skipped_edited,
+                    "totals": dict(totals),
+                    "cards": changed_cards,
+                },
+                indent=2,
+            )
+        )
+    else:
+        tag = "[dry-run] " if args.dry_run else ""
+        print(
+            f"{tag}clean {mdata.map_dir.name}: changed={len(changed_cards)} "
+            f"skipped_edited={len(skipped_edited)} total_fixes={totals.get('total_fixes', 0)}"
+        )
+        for item in changed_cards[:40]:
+            print(f"  - {item['card_id']}: {item['summary']}")
+    return 0
+
+
+def _load_batch_entries(
+    drafts_dir: str | None, manifest_path: str | None
+) -> tuple[list[dict[str, str]], int]:
+    entries: list[dict[str, str]] = []
+    if drafts_dir:
+        dpath = Path(drafts_dir)
+        if not dpath.is_dir():
+            print(f"error: drafts directory not found: {dpath}", file=sys.stderr)
+            return [], 2
+        for md in sorted(dpath.glob("*.md")):
+            cid = md.stem
+            wfile = dpath / f"{cid}.widgets.json"
+            entries.append(
+                {
+                    "card_id": cid,
+                    "lesson_path": str(md),
+                    "widgets_path": str(wfile) if wfile.exists() else "",
+                }
+            )
+        return entries, 0
+
+    if manifest_path:
+        mpath = Path(manifest_path)
+        if not mpath.exists():
+            print(f"error: manifest file not found: {mpath}", file=sys.stderr)
+            return [], 2
+        raw = json.loads(mpath.read_text(encoding="utf-8"))
+        if isinstance(raw, dict) and isinstance(raw.get("results"), list):
+            raw = raw["results"]
+        if isinstance(raw, dict):
+            for cid, lpath in sorted(raw.items()):
+                entries.append(
+                    {"card_id": str(cid), "lesson_path": str(lpath), "widgets_path": ""}
+                )
+        elif isinstance(raw, list):
+            for item in raw:
+                if not isinstance(item, dict) or not item.get("card_id"):
+                    continue
+                if item.get("ok") is False or not item.get("lesson_path"):
+                    continue
+                entries.append(
+                    {
+                        "card_id": str(item["card_id"]),
+                        "lesson_path": str(item["lesson_path"]),
+                        "widgets_path": str(item.get("widgets_path") or ""),
+                    }
+                )
+        else:
+            print("error: manifest must be a JSON list or object", file=sys.stderr)
+            return [], 2
+        return entries, 0
+
+    print("error: provide --dir <drafts_dir> or --manifest <json>", file=sys.stderr)
+    return [], 2
+
+
+def cmd_batch_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    entries, erc = _load_batch_entries(args.dir, args.manifest)
+    if erc != 0:
+        return erc
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+
+    limits = layout_limits_from(schema)
+    max_pw = int(limits.get("max_paragraph_words", 75))
+    cards_by_id = mdata.cards_by_id
+    layers = compute_layers(cards_by_id)
+
+    # Index existing content H2 headings on cards outside this batch to catch
+    # cross-card duplicate headings during batch triage.
+    batch_ids = {item["card_id"] for item in entries}
+    h2_seen: dict[str, str] = {}
+    for ecid, epath, ecard, _ in mdata.all_entries():
+        if ecid in batch_ids:
+            continue
+        elesson = ecard.get("lesson", "")
+        if not isinstance(elesson, str) or not elesson.strip():
+            continue
+        erel = str(epath.relative_to(mdata.map_dir))
+        ebody = strip_code_fences(lesson_body(elesson))
+        for m in H2_RE.finditer(ebody):
+            nh = normalize_heading(m.group(1).strip())
+            if (
+                nh not in EXEMPT_SHARED_HEADINGS
+                and nh not in BANNED_BOILERPLATE_HEADINGS
+            ):
+                h2_seen.setdefault(nh, erel)
+
+    passed: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    skipped_edited: list[str] = []
+
+    for item in entries:
+        cid = item["card_id"]
+        lpath = Path(item["lesson_path"])
+        wpath = Path(item["widgets_path"]) if item.get("widgets_path") else None
+
+        resolved = mdata.resolve(cid)
+        if not resolved:
+            failed.append(
+                {
+                    "card_id": cid,
+                    "lesson_path": str(lpath),
+                    "widgets_path": str(wpath) if wpath else "",
+                    "errors": [f"card '{cid}' not found in {mdata.map_dir}"],
+                    "warnings": [],
+                    "rule_counts": {"schema": 1},
+                }
+            )
+            continue
+        card_path, card, is_synth = resolved
+        if card.get("status") == "edited" and not args.force:
+            skipped_edited.append(cid)
+            elesson = card.get("lesson", "")
+            if isinstance(elesson, str) and elesson.strip():
+                erel = str(card_path.relative_to(mdata.map_dir))
+                for m in H2_RE.finditer(strip_code_fences(lesson_body(elesson))):
+                    nh = normalize_heading(m.group(1).strip())
+                    if (
+                        nh not in EXEMPT_SHARED_HEADINGS
+                        and nh not in BANNED_BOILERPLATE_HEADINGS
+                    ):
+                        h2_seen.setdefault(nh, erel)
+            continue
+        if not lpath.exists():
+            failed.append(
+                {
+                    "card_id": cid,
+                    "lesson_path": str(lpath),
+                    "widgets_path": str(wpath) if wpath else "",
+                    "errors": [f"lesson file not found: {lpath}"],
+                    "warnings": [],
+                    "rule_counts": {"schema": 1},
+                }
+            )
+            continue
+
+        lesson_text = lpath.read_text(encoding="utf-8").strip()
+        widgets_obj: dict[str, Any] | None = None
+        if wpath and wpath.exists():
+            widgets_obj = json.loads(wpath.read_text(encoding="utf-8"))
+
+        cleaned_summary = ""
+        if not args.no_clean:
+            lesson_text, cleaned_widgets, creport = clean_lesson(
+                lesson_text, widgets_obj, max_paragraph_words=max_pw
+            )
+            if creport.total_fixes:
+                cleaned_summary = creport.summary_str()
+                if widgets_obj is not None:
+                    widgets_obj = cleaned_widgets
+
+        candidate = dict(card)
+        candidate["lesson"] = lesson_text
+        candidate["status"] = (
+            "edited" if card.get("status") == "edited" else "generated"
+        )
+        if widgets_obj:
+            candidate["widgets"] = widgets_obj
+        else:
+            candidate.pop("widgets", None)
+
+        ordered = ordered_card(candidate, schema["card_field_order"])
+        rel = str(card_path.relative_to(mdata.map_dir))
+        prev_card = cards_by_id.get(cid)
+        cards_by_id[cid] = ordered
+
+        errors, warnings, _, info = validate_single_card(
+            cid,
+            ordered,
+            rel,
+            is_synth,
+            schema,
+            mdata.concept_ids,
+            mdata.synthesis_ids,
+            cards_by_id,
+            layers,
+        )
+        if info:
+            for nh, h_title in info.get("content_headings", []):
+                if nh not in BANNED_BOILERPLATE_HEADINGS and nh in h2_seen:
+                    warnings.append(
+                        f"{rel}: repeated H2 heading {h_title!r} across cards (also in {h2_seen[nh]!r}); write a concept-specific heading"
+                    )
+        eff_errors, eff_warnings = split_strict(errors, warnings, args.strict)
+        if eff_errors:
+            if prev_card is not None:
+                cards_by_id[cid] = prev_card
+            failed.append(
+                {
+                    "card_id": cid,
+                    "lesson_path": str(lpath),
+                    "widgets_path": str(wpath) if wpath else "",
+                    "words": info["body_words"] if info else 0,
+                    "cleaned": cleaned_summary,
+                    "errors": eff_errors,
+                    "warnings": eff_warnings,
+                    "rule_counts": rule_counts(eff_errors),
+                }
+            )
+            continue
+
+        if info:
+            for nh, _ in info.get("content_headings", []):
+                if nh not in BANNED_BOILERPLATE_HEADINGS:
+                    h2_seen.setdefault(nh, rel)
+
+        if not args.dry_run:
+            card_path.write_text(dump_json(ordered), encoding="utf-8")
+        passed.append(
+            {
+                "card_id": cid,
+                "words": info["body_words"] if info else 0,
+                "warnings": len(eff_warnings),
+                "cleaned": cleaned_summary,
+            }
+        )
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "map": mdata.map_dir.name,
+                    "dry_run": bool(args.dry_run),
+                    "total": len(entries),
+                    "passed_count": len(passed),
+                    "failed_count": len(failed),
+                    "skipped_edited": skipped_edited,
+                    "passed": passed,
+                    "failed": failed,
+                },
+                indent=2,
+            )
+        )
+    else:
+        tag = "[dry-run] " if args.dry_run else ""
+        print(
+            f"{tag}batch-write {mdata.map_dir.name}: passed={len(passed)} "
+            f"failed={len(failed)} skipped_edited={len(skipped_edited)}"
+        )
+        for p in passed:
+            c_part = f" cleaned=({p['cleaned']})" if p["cleaned"] else ""
+            print(
+                f"  OK   {p['card_id']}: {p['words']}w warnings={p['warnings']}{c_part}"
+            )
+        for f in failed:
+            c_part = f" cleaned=({f['cleaned']})" if f["cleaned"] else ""
+            print(
+                f"  FAIL {f['card_id']}: errors={len(f['errors'])} rules={f['rule_counts']}{c_part}"
+            )
+            for e in f["errors"][:5]:
+                print(f"       ERROR: {e}")
+
+    return 0 if not failed else 1

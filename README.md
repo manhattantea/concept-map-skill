@@ -52,7 +52,7 @@ Invoke the skill in any compatible agent:
 Ask the agent (or a GUI LLM prompt reading `references/schema.json`) to populate a card such as `concepts/b-tree-index.json`:
 
 - Writes each card independently and self-contained (with on-paper concrete grounding of prerequisite structures, concept-specific `##` headings, and direct runnable code examples on coding-framework maps such as `dear-imgui` or `tensorflow-1`).
-- Populates `lesson` with zero-HTML GitHub-Flavored Markdown following a context-agnostic 4-stage teaching arc (**Orient → Work → Generalize → Transfer**, plus mandatory `## References`): settles concrete meaning first, traces one concrete problem through 2–3 flagged roadblocks in flowing prose, extracts governing rules with a contrasting boundary case, and applies the concept across two varied fresh contexts plus a look-alike non-case.
+- Populates `lesson` with zero-HTML GitHub-Flavored Markdown following a context-agnostic definition-first 4-stage expository arc (**Orient (Define) → Work → Generalize → Transfer & Retention**, plus mandatory `## References`): states plainly what the concept is (with at most a brief literal analogy, never a story or allegory), works through concrete examples with exact intermediate steps and repaired edge cases, extracts governing rules with a contrasting boundary case, and ends with fresh application, a look-alike non-case, and a brief self-check so the reader can use and explain the concept independently.
 - Enforces strict **title economy** (`2–5` content `##` sections scaled to word count, `≥ 220` words/section, `≤ 8` words/heading, no `: ` stacked double titles, `< 60%` stem overlap across titles, sparse optional callouts, and `≤ 5` visual titles per 1,000 words) plus `$...$` / `$$...$$` LaTeX, `[[concept-id]]` wikilinks, and `::widget[<id>]` markers (`diagram`, `stepper`, and opt-in `quiz`).
 - Validates before writing to disk (`status: "generated"` only on pass) while protecting user `"edited"` cards.
 - Creates missing prerequisite cards on the fly in the same flat `concepts/<id>.json` directory (`in_scope: false`) and recurses backward until hitting bare foundational cards (`foundational: true`, `prerequisites: []`), keeping `terms.txt` sorted A–Z.
@@ -154,7 +154,7 @@ Every card in `concepts/<id>.json` follows the exact 15-key schema defined in [r
 │   └── cmap.py                # Zero-dependency Python CLI (validate, lint, outline, sync, context, queue, scaffold, scaffold-batch, extract, write, delete, reset)
 ├── references/
 │   ├── schema.json            # Canonical 15-key JSON schema, synthesis contract, enums, layout_limits, and examples
-│   ├── lesson-pedagogy.md     # Mode B Orient->Work->Generalize->Transfer arc, title economy, domain adapter, and widgets
+│   ├── lesson-pedagogy.md     # Mode B definition-first Orient->Work->Generalize->Transfer arc, title economy, domain adapter, and widgets
 │   └── exemplars/             # Strict-lint-verified exemplar lessons (math, coding framework, data indexing)
 ├── README.md
 └── LICENSE
