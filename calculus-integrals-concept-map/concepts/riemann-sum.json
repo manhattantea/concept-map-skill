@@ -1,0 +1,43 @@
+{
+  "id": "riemann-sum",
+  "title": "Riemann Sum",
+  "domain": "calculus-integrals",
+  "description": "Approximates signed area under a curve by summing thin rectangle areas over subintervals.",
+  "role": "primitive",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": true,
+  "status": "generated",
+  "tags": [
+    "foundational",
+    "calculus"
+  ],
+  "lesson_tags": [
+    "interactive-quiz"
+  ],
+  "prerequisites": [],
+  "composed_of": [],
+  "related": [
+    "definite-integral"
+  ],
+  "lesson": "## Slicing a Curve Into Rectangles\n\n**A Riemann sum approximates signed area under a curve by adding the areas of thin vertical rectangles across an interval.** It lives in calculus and physics whenever you have a changing rate, like speed over time, and want an estimate of total distance.\n\nYou only need three moving parts to build one: the starting and ending boundaries of your interval, the number of equal slices you cut it into, and a rule for picking one height inside each slice. A slice above the horizontal axis adds positive area, while a slice below the horizontal axis subtracts negative area.\n\n- **Interval boundaries:** The left edge and right edge that trap the region you want to measure.\n- **Equal slice width:** Dividing the full span evenly so every rectangle shares the same base.\n- **Sample height:** Choosing the curve value at the left edge, right edge, or midpoint of each slice.\n\n## Building a Four-Slice Speed Estimate\n\nConsider a cart moving with velocity v(t) = 2t m/s from t = 0 s to t = 4 s. We split [0, 4] into n = 4 equal subintervals, so each rectangle has width dx = (4 - 0) / 4 = 1 s.\n\nUsing right endpoints x_i = 1, 2, 3, 4 s, the four heights are 2, 4, 6, and 8 m/s. Multiplying each height by width 1 s gives rectangle areas of 2, 4, 6, and 8 m. Adding them yields a right-endpoint sum of 20 m.\n\nNow compare left endpoints 0, 1, 2, 3 s on the same interval. The heights are 0, 2, 4, and 6 m/s, giving a total of 12 m. The exact geometric triangle under v(t) = 2t has base 4 s and height 8 m/s, so its area is 0.5 * 4 * 8 = 16 m. Right endpoints overestimate a rising line, and left endpoints underestimate it.\n\n## Shrinking Widths and Sign Rules\n\nFor any interval [a, b] split into n equal subintervals, width is dx = (b - a) / n. The general Riemann sum adds f(x_i) * dx across all i from 1 to n.\n\n| Symbol | Meaning | Value in cart example |\n| :--- | :--- | :--- |\n| n | Number of equal rectangles | 4 |\n| dx | Width of each rectangle | 1 s |\n| x_i | Sample point in slice i | 1, 2, 3, 4 s |\n\nIf you double n from 4 to 8, each rectangle becomes half as wide (dx = 0.5 s). The gap between left and right estimates shrinks in half from 8 m to 4 m. When f(x) drops below zero, the product f(x_i) * dx is negative, so area below the axis cancels area above it.\n\n## Practice Set on Area Slices\n\nWork through the four progressive slices below on paper before opening the solution box. Each item changes one feature of the curve or endpoint rule.\n\n1. Estimate the area under f(x) = 3x on [0, 2] using n = 2 equal slices and right endpoints.\n2. Repeat item 1 on [0, 2] using n = 2 equal slices and left endpoints.\n3. Estimate the area under f(x) = x^2 on [0, 2] using n = 2 equal slices and right endpoints.\n4. Estimate the signed area under f(x) = x - 2 on [0, 4] using n = 4 equal slices and right endpoints.\n\n> [!SOLUTION]\n> 1. Width dx = (2 - 0) / 2 = 1. Right endpoints are 1 and 2, with heights 3 and 6. Sum = (3 + 6) * 1 = 9.\n> 2. Width dx = 1. Left endpoints are 0 and 1, with heights 0 and 3. Sum = (0 + 3) * 1 = 3.\n> 3. Width dx = 1. Right endpoints are 1 and 2, with heights 1 and 4. Sum = (1 + 4) * 1 = 5.\n> 4. Width dx = (4 - 0) / 4 = 1. Right endpoints are 1, 2, 3, 4, with heights -1, 0, 1, 2. Sum = (-1 + 0 + 1 + 2) * 1 = 2.\n\nA Riemann sum turns a changing curve into a finite list of simple rectangle products whose error shrinks as you add thinner slices. Explain back why a rising function produces an overestimate with right endpoints and an underestimate with left endpoints.\n\n- Check that dx = (b - a) / n has the same units as the horizontal axis.\n- Check whether every sample point lies strictly inside its own subinterval.\n- Check that portions of the curve below the axis contribute negative products.\n\n## References\n\n- Strang, G. & Herman, E. (2016). *Calculus Volume 1*, Chapter 5, Section 5.1 Approximating Areas. OpenStax. (reinterpreted with fresh examples)\n- Stewart, J. (2020). *Calculus: Early Transcendentals*, Chapter 5, Section 5.1 Areas and Distances. (reinterpreted)",
+  "plan": {
+    "terms": [
+      "subinterval",
+      "rectangle width",
+      "height sample",
+      "signed area"
+    ],
+    "step2_new_symbols": [
+      "n",
+      "dx",
+      "x_i"
+    ],
+    "steps": [
+      "1. Slicing a Curve Into Rectangles -> plain overview of adding thin rectangle areas across an interval",
+      "2. Building a Four-Slice Speed Estimate -> compute right-endpoint sum for v(t) = 2t on [0, 4] with n = 4",
+      "3. Shrinking Widths and Sign Rules -> formal sum notation, symbol table, and negative-height cancellation",
+      "4. Practice Set on Area Slices -> unspoiled drill-set problems and solution box"
+    ]
+  }
+}

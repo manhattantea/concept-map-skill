@@ -1,0 +1,46 @@
+{
+  "id": "escape-velocity",
+  "title": "Escape Velocity",
+  "domain": "astronomy",
+  "description": "Minimum launch speed needed to leave a body's gravity well without further propulsion.",
+  "role": "property",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "astronomy",
+    "mechanics"
+  ],
+  "lesson_tags": [
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "kepler-third-law"
+  ],
+  "composed_of": [],
+  "related": [],
+  "lesson": "## Climbing Out of a Gravity Well\n\n**Escape velocity is the minimum launch speed an unpowered object needs to leave a planet's gravitational pull forever.** It lives in orbital mechanics and determines whether rockets can depart a world or whether a planet can hold onto light gases.\n\nThink of gravity as a deep valley. A ball tossed upward with too little speed slows to zero and falls back down. An object given escape velocity climbs out continuously, slowing toward zero only at infinite distance.\n\n- **Gravitational well:** The attractive pull binding mass near a planet or star.\n- **Kinetic energy:** The energy of motion supplied at launch.\n- **Unpowered flight:** Once launched, no extra rocket thrust helps the object climb out. It coasts purely on its initial launch speed against gravity.\n\nEscape velocity does not depend on launch direction as long as the object misses the planet's surface and encounters zero atmospheric drag during its climb outward.\n\n## Computing Earth's Escape Speed Stepwise\n\nRecall [[kepler-third-law]] (links orbital period squared to radius cubed), which reflects gravity balancing circular motion at speed v_orb = sqrt(G * M / R). Setting launch kinetic energy equal to gravitational binding energy gives v_esc = sqrt(2 * G * M / R).\n\nFor Earth, M = 5.972e24 kg, R = 6.371e6 m, and G = 6.674e-11 N*m^2/kg^2. Compute 2 * G * M / R = (2 * 6.674e-11 * 5.972e24) / 6.371e6 = 1.251e8 m^2/s^2.\n\nTaking the square root yields v_esc = 11,186 m/s, or about 11.2 km/s. Notice that Earth's low-orbit circular speed is about 7.9 km/s, so escape speed is always sqrt(2) (about 1.414) times circular orbital speed at the same radius.\n\nThe formula v_esc = sqrt(2 * G * M / R) depends only on the planet's mass M and starting radius R, not on the mass of the rocket itself.\n\n| Symbol | Meaning | Value in Earth example |\n| :--- | :--- | :--- |\n| v_esc | Escape speed | 11.2 km/s |\n| M | Planet mass | 5.972e24 kg |\n| R | Starting radius from center | 6.371e6 m |\n\nA heavy probe and a tiny grain of dust require the same launch speed to escape. If you double a planet's radius R while keeping M constant, v_esc drops by 1 / sqrt(2). On worlds with thick atmospheres, aerodynamic drag forces rockets to carry extra fuel beyond the ideal vacuum value.\n\n## Faded Steps on Escape Speeds\n\nFill in each blank below before checking your work against the solution box. Watch whether mass or radius changes in the final clone.\n\n1. Partially faded: A moon has circular orbital speed v_orb = 1.68 km/s at its surface. Using v_esc = sqrt(2) * v_orb, compute v_esc = 1.414 * ___ = 2.38 km/s.\n2. More faded: A planet has v_orb = 10.0 km/s at a given orbit. Multiply by ___ to get v_esc = ___ km/s.\n3. Cold clone: A hypothetical planet has the same radius as Earth (R = 6.371e6 m) but 4 times Earth's mass. Find its escape velocity in km/s.\n\n> [!SOLUTION]\n> 1. Missing value is 1.68 km/s. 1.414 * 1.68 = 2.38 km/s.\n> 2. Missing values are 1.414 (or sqrt(2)) and 14.14 km/s.\n> 3. Since v_esc scales as sqrt(M), multiplying mass by 4 multiplies escape speed by sqrt(4) = 2. Therefore v_esc = 2 * 11.2 = 22.4 km/s.\n\nEscape velocity equals sqrt(2 * G * M / R), always sqrt(2) times circular orbital speed at the same radius and independent of the projectile's mass. Explain back why a heavier rocket does not need a higher escape speed than a feather in a vacuum.\n\n- Check that M is in kg and R is in m when using G = 6.674e-11.\n- Check that you divide m/s by 1000 to report km/s.\n- Check that the factor of 2 sits inside the square root sign.\n\n## References\n\n- Fraknoi, A., Morrison, D., & Wolff, S. (2022). *Astronomy 2e*, Chapter 3, Section 3.3 Newton's Universal Law of Gravitation. OpenStax. (reinterpreted with fresh numbers)\n- Carroll, B. W. & Ostlie, D. A. (2017). *An Introduction to Modern Astrophysics*, Chapter 2. (reinterpreted)",
+  "plan": {
+    "terms": [
+      "escape speed",
+      "gravitational well",
+      "kinetic energy",
+      "orbital speed"
+    ],
+    "prereqs_reused": {
+      "kepler-third-law": "links orbital period squared to radius cubed"
+    },
+    "step2_new_symbols": [
+      "v_esc",
+      "M",
+      "R"
+    ],
+    "steps": [
+      "1. Climbing Out of a Gravity Well -> plain overview of minimum launch speed to escape",
+      "2. Computing Earth's Escape Speed Stepwise -> compare escape speed with circular orbital speed",
+      "3. Energy Balance Rule and Factor of Root Two -> symbol table, mass/radius scaling, and drag limit",
+      "4. Faded Steps on Escape Speeds -> faded-steps problem chain and solution box"
+    ]
+  }
+}

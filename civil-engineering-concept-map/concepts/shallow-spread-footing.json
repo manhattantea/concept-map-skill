@@ -1,0 +1,54 @@
+{
+  "id": "shallow-spread-footing",
+  "title": "Shallow Spread Footing",
+  "domain": "civil-engineering",
+  "description": "A wide concrete pad spreads concentrated column loads onto soil so bearing pressure stays below soil failure limits.",
+  "role": "composite",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "structures",
+    "geotechnical",
+    "foundations"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "dead-and-live-load",
+    "column-buckling"
+  ],
+  "composed_of": [
+    "dead-and-live-load",
+    "column-buckling"
+  ],
+  "related": [
+    "simply-supported-beam"
+  ],
+  "lesson": "## Spreading Concentrated Column Loads\n\n**A shallow spread footing is a wide concrete pad that spreads a concentrated column load over enough soil area to keep bearing pressure safe.** Steel columns concentrate hundreds of kilonewtons into a tiny footprint, far stronger than soil can resist. Without a wide pad beneath the baseplate, the column punches straight into the ground.\n\nIn our single-bay steel-and-concrete framing bay with a 3.6 m column height, the sandy clay soil has an allowable bearing pressure of 150 kPa (150 kN/m^2). Sizing the pad ensures uniform contact stress stays safely under that limit with negligible settlement.\n\n- **Concentrated load:** total axial force arriving at the bottom of the column.\n- **Bearing pressure:** downward force divided by the horizontal contact area of the footing base.\n- **Allowable soil limit:** maximum safe pressure the soil can carry without excessive sinking or shear failure.\n\n## Sizing a Square Pad on Sandy Clay\n\nUsing [[dead-and-live-load]] (permanent self-weight and movable occupancy forces), take an unfactored service column load `P = 450` kN (including footing self-weight allowance). Using [[column-buckling]] (stability limit of slender compression members), assume the steel column above is already braced so it transfers 450 kN safely down to the baseplate. Let `q` be actual soil bearing pressure and `q_all` be allowable bearing pressure (150 kPa).\n\nSuppose a first attempt tries a compact 1.0 m by 1.0 m square pad (`A = 1.0` m^2). Predict whether sandy clay rated at 150 kPa can carry it. Actual pressure jumps to `q = P / A = 450 / 1.0 = 450` kPa, which is three times the allowable limit and causes severe sinking.\n\nCompute the minimum required contact area using `A_req = P / q_all = 450 / 150 = 3.0` m^2. For a square pad, side length equals `sqrt(3.0) = 1.73` m, which engineers round up practically to 1.8 m by 1.8 m (`A = 3.24` m^2). Actual pressure drops cleanly to `q = 450 / 3.24 = 138.9` kPa, safely below `q_all = 150` kPa.\n\n## Bearing-Area Rule and Counterexamples\n\n**Uniform soil bearing pressure equals total axial load divided by footing base area: `q = P / A <= q_all`.** Whenever soil grows weaker (`q_all` falls) or load grows heavier (`P` rises), footing area must expand proportionally to keep contact pressure safe.\n\n| Symbol | Meaning | Value in example |\n| --- | --- | --- |\n| `P` | Total service axial load | 450 kN |\n| `q` | Actual soil bearing pressure | 138.9 kPa |\n| `q_all` | Allowable soil bearing limit | 150 kPa |\n\nDoubling both the column load and footing area holds `q` unchanged. Doubling only the side width `B` of a square footing multiplies area by four, cutting bearing pressure to one quarter. Check your intuition against the counterexample tasks below.\n\n1. **Break the linear-width claim:** \"Doubling the side width `B` of a square spread footing cuts soil bearing pressure in half.\" Disprove this claim using `P = 450` kN on `B = 1.0` m versus `B = 2.0` m.\n\n2. **Break the footing-alone claim:** \"If actual soil pressure `q` is below `q_all`, the column-and-footing system cannot fail under `P = 450` kN.\" Identify one separate failure mode from earlier in this map that still threatens the system.\n\n3. **Construct from spec:** Size one square spread footing (choose side length `B` as a multiple of 0.1 m) to carry `P = 600` kN on softer clay with `q_all = 120` kPa, ensuring `q <= 120` kPa with minimal extra area.\n\n> [!SOLUTION]\n> 1. On `B = 1.0` m (`A = 1.0` m^2), `q = 450 / 1.0 = 450` kPa. On `B = 2.0` m (`A = 4.0` m^2), `q = 450 / 4.0 = 112.5` kPa. Pressure drops to **one quarter** (not one half) because square area scales as `B^2`.\n> 2. A wide footing solves only soil bearing. If the slender steel column above is unbraced and reaches its Euler critical load below 450 kN, column buckling still collapses the framing bay.\n> 3. Required area is `A_req = 600 / 120 = 5.0` m^2, giving `B = sqrt(5.0) = 2.24` m. Rounding up to the nearest 0.1 m gives `B = 2.3` m (`A = 5.29` m^2), with actual pressure `q = 600 / 5.29 = 113.4` kPa (`<= 120` kPa).\n\n## References\n\n- Das, B. M. & Sivakugan, N. (2019). *Principles of Foundation Engineering*, 9th ed., Chapter 6. (reinterpreted, not copied verbatim)\n- Braja, M. D. (2016). *Shallow Foundations: Bearing Capacity and Settlement*, Chapter 2.",
+  "plan": {
+    "terms": [
+      "bearing pressure",
+      "allowable capacity",
+      "footing area",
+      "contact stress"
+    ],
+    "prereqs_reused": {
+      "dead-and-live-load": "permanent self-weight and movable occupancy forces",
+      "column-buckling": "stability limit of slender compression members"
+    },
+    "step2_new_symbols": [
+      "P",
+      "q",
+      "q_all"
+    ],
+    "steps": [
+      "1. Spreading Concentrated Column Loads -> plain overview of shallow spread footings resting on soil",
+      "2. Sizing a Square Pad on Sandy Clay -> failure-driven trace using P, q, and allowable bearing q_all",
+      "3. Bearing-Area Rule and Counterexamples -> formalize A_req = P / q_all and run counterexample problems"
+    ]
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "id": "u-substitution",
+  "title": "U-Substitution",
+  "domain": "calculus-integrals",
+  "description": "Rewrites a nested integrand by replacing an inner expression with a new variable and differential.",
+  "role": "operation",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "calculus",
+    "technique"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "antiderivative",
+    "definite-integral"
+  ],
+  "composed_of": [],
+  "related": [
+    "fundamental-theorem-of-calculus"
+  ],
+  "lesson": "## Untangling Nested Functions With Substitution\n\n**U-substitution rewrites a nested integrand by replacing an inner expression with a single new variable and its matching differential.** It reverses the chain rule from differentiation so a messy product becomes a simple power rule problem.\n\nYou look for an inner function trapped inside an outer operation, such as a power or root, whose derivative also appears outside as a multiplying factor. Replacing that inner piece compresses the expression until you can read off an antiderivative directly.\n\n- **Inner expression:** The nested chunk you rename as the new variable.\n- **Matching differential:** The derivative of that inner chunk paired with dx.\n- **Bound conversion:** Updating old endpoint numbers into new variable values for definite integrals. Doing so avoids mixing two different variables in the same step.\n\nThink of this method as tidying a cluttered workbench before building. Once you group the repeating inner chunk and its matching rate together, the remaining integral collapses into a familiar power rule.\n\n## Rewriting a Composite Product Stepwise\n\nRecall [[antiderivative]] (function whose derivative matches the given rate) and [[definite-integral]] (exact signed area as rectangle widths vanish). Consider integrating 2x * (x^2 + 1)^3 dx from x = 0 to x = 2. Expanding the cube directly is tedious, so let u = x^2 + 1.\n\nDifferentiating gives du/dx = 2x, so du = 2x dx. Predict what goes wrong if you replace (x^2 + 1)^3 with u^3 but leave dx untouched. You end up mixing two variables (u and x), which cannot be integrated reliably.\n\nInstead, replace 2x dx together with du. Convert the bounds: when x = 0, u = 0^2 + 1 = 1; when x = 2, u = 2^2 + 1 = 5. The integral becomes u^3 du from 1 to 5. Evaluating u^4 / 4 from 1 to 5 yields 625/4 - 1/4 = 624/4 = 156.\n\nWhen the outside factor misses a constant multiplier, divide du by that constant before substituting. For example, if you have x * (x^2 + 1)^3 dx with u = x^2 + 1, then du = 2x dx implies x dx = (1/2) du.\n\n| Symbol | Meaning | Value in example |\n| :--- | :--- | :--- |\n| u | Inner substitution variable | x^2 + 1 |\n| du | Differential of u | 2x dx |\n| dx | Original differential | du / (2x) |\n\nA classic bug in definite integrals is substituting u into the integrand while keeping the old x-bounds 0 and 2. Doing that evaluates u^4 / 4 from 0 to 2 and gives 4 instead of 156. Either convert bounds immediately to u-values or back-substitute u = x^2 + 1 before plugging in x-bounds.\n\n## Practice Set on Variable Swaps\n\nRewrite each integral below using the suggested substitution variable u before integrating. Remember to adjust any missing constant factors and convert definite bounds.\n\n1. Find the general antiderivative of 3x^2 * (x^3 + 4)^2 dx using u = x^3 + 4.\n2. Find the general antiderivative of 2x * (x^2 - 1)^4 dx using u = x^2 - 1.\n3. Evaluate the definite integral of 2x * (x^2 + 1)^2 dx from x = 0 to x = 1.\n4. Find the general antiderivative of x * (x^2 + 3)^3 dx using u = x^2 + 3.\n\n> [!SOLUTION]\n> 1. Let u = x^3 + 4, so du = 3x^2 dx. Integral of u^2 du = u^3 / 3 + C = (x^3 + 4)^3 / 3 + C.\n> 2. Let u = x^2 - 1, so du = 2x dx. Integral of u^4 du = u^5 / 5 + C = (x^2 - 1)^5 / 5 + C.\n> 3. Let u = x^2 + 1, du = 2x dx. Bounds change from [0, 1] to [1, 2]. Evaluating u^3 / 3 from 1 to 2 gives 8/3 - 1/3 = 7/3.\n> 4. Let u = x^2 + 3, du = 2x dx, so x dx = 0.5 du. Integral is 0.5 * u^4 / 4 + C = (x^2 + 3)^4 / 8 + C.\n\nU-substitution reverses the chain rule by swapping an inner expression and its matching differential into one clean variable. Explain back why keeping the old x-bounds after switching to u produces the wrong definite integral.\n\n- Check that zero stray x variables remain in the integrand after substitution.\n- Check that any missing constant factor from du is pulled outside as a reciprocal.\n- Check that definite integral bounds match the variable you are evaluating.\n\n## References\n\n- Strang, G. & Herman, E. (2016). *Calculus Volume 1*, Chapter 5, Section 5.5 Substitution. OpenStax. (reinterpreted with fresh examples)\n- Stewart, J. (2020). *Calculus: Early Transcendentals*, Chapter 5, Section 5.5 The Substitution Rule. (reinterpreted)",
+  "plan": {
+    "terms": [
+      "inner function",
+      "substitution variable",
+      "differential du",
+      "bound conversion"
+    ],
+    "prereqs_reused": {
+      "antiderivative": "function whose derivative matches the given rate",
+      "definite-integral": "exact signed area as rectangle widths vanish"
+    },
+    "step2_new_symbols": [
+      "u",
+      "du",
+      "dx"
+    ],
+    "steps": [
+      "1. Untangling Nested Functions With Substitution -> plain overview of reversing the chain rule",
+      "2. Rewriting a Composite Product Stepwise -> substitute u = x^2 + 1 inside 2x(x^2 + 1)^3 dx",
+      "3. Matching Factors and Converting Bounds -> symbol table, missing-constant fix, and bound swap",
+      "4. Practice Set on Variable Swaps -> unspoiled drill-set problems and solution box"
+    ]
+  }
+}

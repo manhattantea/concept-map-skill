@@ -1,0 +1,49 @@
+{
+  "id": "extrusion-multiplier-and-flow",
+  "title": "Extrusion Multiplier and Flow",
+  "domain": "3d-printing",
+  "description": "Scaling plastic volume flow matches printed line width to target bead geometry without gaps or ridges.",
+  "role": "operation",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "fdm",
+    "extrusion",
+    "calibration"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "layer-height-and-nozzle-width"
+  ],
+  "composed_of": [],
+  "related": [
+    "retraction-and-stringing"
+  ],
+  "lesson": "## Matching Pushed Volume to Target Width\n\n**Extrusion multiplier scales the volume of plastic pushed through the nozzle so printed lines match the slicer's target width.** It corrects tiny differences in filament diameter, melt expansion, and drive-gear grip. Even a 5 percent mismatch creates either weak gaps or rough top-surface ridges.\n\nOn our 0.4 mm brass nozzle printing PLA at 205 deg C with 0.2 mm layers, the slicer assumes every millimeter of filament delivers an exact volume. Real spools vary slightly in diameter and hardness. A dimensionless flow ratio defaults to 1.00 and trims that volume up or down until physical walls measure true.\n\n- **Under-extrusion:** too little plastic leaves visible pinholes, thin walls, and weak layer bonds.\n- **Over-extrusion:** too much plastic squishes upward into rough ridges and tight, jammed mating parts.\n- **Calibration target:** a smooth, flat top surface and measured wall thickness matching the slicer value.\n\n## Tuning a Single-Wall Calibration Cube\n\nUsing [[layer-height-and-nozzle-width]] (orifice width and vertical slice thickness), start with a 0.4 mm nozzle, 0.2 mm layers, and default line width of 0.4 mm. Print an open single-wall cube to inspect actual bead thickness directly. Let `f` be the extrusion multiplier, `w_t` be the target wall width, and `w_m` be the caliper-measured wall width.\n\nOn the first attempt at `f = 1.00`, suppose calipers read `w_m = 0.44` mm against a target of `w_t = 0.40` mm. Predict what happens when two snap-fit parts printed with this excess flow try to mate. The extra 0.04 mm on each wall shrinks the opening and jams the joint while plowing rough bumps onto the top layer.\n\nApply the smallest correction by scaling `f` down in proportion to the error: `f_new = f * (w_t / w_m)`. Substituting `1.00 * (0.40 / 0.44)` gives `f_new = 0.91` (rounded to two decimal places). Reprinting the cube brings measured walls right to 0.40 mm and clears the top ridges.\n\nSuppose a different spool reads `w_m = 0.36` mm at `f = 1.00`. Scaling up via `1.00 * (0.40 / 0.36)` yields `f_new = 1.11`. Always check filament diameter with calipers first so a thin spool does not masquerade as a mechanical slip.\n\n## Flow Ratio Formula and Debug Trace\n\n**Corrected flow equals the current multiplier times the ratio of target width to measured width.** For reliable prints, keep `f` near 0.90 to 1.05 for PLA. Values far outside that band usually signal a clogged nozzle, slipping drive gear, or wrong filament diameter setting.\n\n| Symbol | Meaning | Value in example |\n| --- | --- | --- |\n| `f` | Current extrusion multiplier | 1.00 |\n| `w_t` | Slicer target line width | 0.40 mm |\n| `w_m` | Measured printed line width | 0.44 mm |\n\nChanging the target wall from `w_t = 0.40` mm to `w_t = 0.45` mm while keeping `f = 0.91` holds the same calibration ratio. Flipping the fraction upside down (`w_m / w_t`) is a classic single-condition error that pushes an over-extruding printer even further into plowing ridges. Practice catching that error in the traces below.\n\n1. **Spot the inverted-ratio bug.** A technician calibrates PLA on a 0.4 mm nozzle with target width `w_t = 0.40` mm:\n   - Line 1: Initial multiplier `f = 1.00`\n   - Line 2: Measured single wall `w_m = 0.44` mm\n   - Line 3: Formula used: `f_new = f * (w_m / w_t)`\n   - Line 4: Saved multiplier `f_new = 1.10`\n   Identify the bad line and compute the correct multiplier rounded to two decimals.\n\n2. **Diagnose a two-wall measurement mix-up.** A cube is sliced with two perimeters (0.40 mm each) at `f = 1.00`:\n   - Line 1: Expected two-wall thickness = 0.80 mm\n   - Line 2: Measured wall thickness = 0.82 mm\n   - Line 3: Formula entered: `f_new = 1.00 * (0.40 / 0.82)`\n   - Line 4: Saved multiplier `f_new = 0.49`\n   Explain why Line 3 ruins the next print and calculate the true `f_new`.\n\n3. **Catch the hidden diameter drift.** A printer suddenly shows gaps between lines after loading a new spool:\n   - Line 1: Current multiplier `f = 0.98`\n   - Line 2: Slicer expects filament diameter 1.75 mm\n   - Line 3: Measured filament diameter = 1.65 mm\n   - Line 4: Action taken: raise `f` to 1.25 without checking spool specs\n   Identify the root cause on Line 3 and name the cheapest measurement check before changing `f`.\n\n> [!SOLUTION]\n> 1. **Line 3** inverts the ratio, multiplying excess width instead of reducing it. Using `f_new = 1.00 * (0.40 / 0.44)` gives **0.91**, bringing the 0.44 mm wall down to 0.40 mm.\n> 2. **Line 3** divides a single-wall target (0.40 mm) by a two-wall measurement (0.82 mm), cutting flow nearly in half. Matching units with `0.80 / 0.82` yields `f_new = 0.98` (rounded to two decimals).\n> 3. **Line 3** reveals an undersized 1.65 mm spool masquerading as under-extrusion. Measure diameter at three spots along the filament with calipers and update the slicer filament diameter rather than forcing `f = 1.25`.\n\n## References\n\n- Ellis, A. (2024). *Ellis' Print Tuning Guide: Extrusion Multiplier.* https://ellis3dp.com/Print-Tuning-Guide/articles/extrusion_multiplier.html\n- Prusa Research (2024). *Extrusion Multiplier Calibration.* https://help.prusa3d.com/article/extrusion-multiplier-calibration_2257",
+  "plan": {
+    "terms": [
+      "flow ratio",
+      "under-extrusion",
+      "over-extrusion",
+      "volumetric flow"
+    ],
+    "prereqs_reused": {
+      "layer-height-and-nozzle-width": "orifice width and vertical slice thickness"
+    },
+    "step2_new_symbols": [
+      "f",
+      "w_m",
+      "w_t"
+    ],
+    "steps": [
+      "1. Matching Pushed Volume to Target Width -> plain overview of flow scaling on a 0.4 mm nozzle",
+      "2. Tuning a Single-Wall Calibration Cube -> failure-driven trace using f, w_m, and w_t",
+      "3. Flow Ratio Formula and Debug Trace -> formalize the correction equation and run the debug-trace problem set"
+    ]
+  }
+}

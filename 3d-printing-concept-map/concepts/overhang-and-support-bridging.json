@@ -1,0 +1,54 @@
+{
+  "id": "overhang-and-support-bridging",
+  "title": "Overhang and Support Bridging",
+  "domain": "3d-printing",
+  "description": "Stepping outward or spanning open gaps succeeds when layer overlap, cooling, and base anchoring counteract gravity.",
+  "role": "composite",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "fdm",
+    "geometry",
+    "supports"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "layer-height-and-nozzle-width",
+    "bed-adhesion-and-first-layer"
+  ],
+  "composed_of": [
+    "layer-height-and-nozzle-width",
+    "bed-adhesion-and-first-layer"
+  ],
+  "related": [
+    "extrusion-multiplier-and-flow"
+  ],
+  "lesson": "## Stepping Outward Without Falling\n\n**Overhangs step each new plastic bead outward past the layer below, while bridges span open air between two supported towers.** Both features rely on fast cooling, firm base anchoring, and sufficient bead overlap so gravity does not pull soft plastic downward. When geometry exceeds those limits, slicers add removable support pillars underneath.\n\nOn a 0.4 mm brass nozzle printing PLA at 205 deg C with 0.2 mm layers on a 60 deg C PEI sheet, every unsupported step fights droop. Keeping layer height moderate increases overlap across slopes, while full part-cooling fan speed freezes bridged strands mid-air.\n\n- **Overhang:** an inclined wall where each upper bead sits partly over open space.\n- **Bridge:** a flat horizontal span anchored at both ends with zero material beneath the center.\n- **Support:** temporary breakaway scaffolding generated only under steep slopes or wide gaps.\n\n## Computing Safe Overlap on a Slope\n\nUsing [[layer-height-and-nozzle-width]] (orifice width and vertical slice thickness), set `h = 0.2` mm and bead width `w = 0.4` mm. Using [[bed-adhesion-and-first-layer]] (squish, bed heat, and base grip), confirm the lower wall is locked solidly to the 60 deg C PEI sheet so cooling curl does not lift the base. Let `theta` be the overhang angle from vertical, `dx` be the horizontal step-out per layer, and `s` be the unsupported bridge span.\n\nAt `theta = 45` deg, the horizontal step-out satisfies `dx = h * tan(theta) = 0.2 * 1.0 = 0.2` mm. Exactly half of the 0.4 mm bead still rests on the layer below. Predict what happens when `theta` climbs to 70 deg on the same 0.2 mm layer height.\n\nAt 70 deg, `dx = 0.2 * 2.75 = 0.55` mm, which exceeds the entire 0.4 mm bead width. The new bead prints completely in thin air, sags downward into loops, and catches the nozzle tip on the next pass. Enabling supports or cutting `h` to 0.1 mm restores physical overlap so every line catches a solid ledge.\n\nFor flat bridging across a gap `s = 25` mm, zero layer overlap exists beneath the center. Success instead depends on running the part-cooling fan at 100 percent and anchoring both ends to firm base walls. Without cooling, a 25 mm bridge droops several millimeters before hardening.\n\n## Support Thresholds and Debug Trace\n\n**Keep unsupported overhangs at or below 45 degrees from vertical when `dx` stays less than half of bead width.** Above 45 degrees, either lower layer height `h`, increase part cooling, or enable breakaway supports beneath the drooping surface.\n\n| Symbol | Meaning | Value in example |\n| --- | --- | --- |\n| `theta` | Overhang angle from vertical | 45 deg |\n| `dx` | Horizontal step-out per layer | 0.20 mm |\n| `s` | Open bridge span length | 25 mm |\n\nSwitching from `h = 0.2` mm to `h = 0.1` mm at 60 deg drops `dx` from 0.35 mm to 0.17 mm, keeping more than half of the 0.4 mm bead supported. Turning off the cooling fan on a 25 mm bridge is a single-condition failure that turns straight taut strands into sagging spaghetti. Diagnose the failing prints below.\n\n1. **Catch the mid-air perimeter failure.** A sloped bracket curls badly on a 0.4 mm nozzle (`w = 0.4` mm):\n   - Line 1: Layer height `h = 0.30` mm\n   - Line 2: Overhang angle `theta = 45` deg from vertical\n   - Line 3: Calculated step-out `dx = 0.30` mm (75 percent unsupported)\n   - Line 4: Support generation = OFF\n   Identify why Line 1 makes a 45-degree slope fail here, and name the minimal layer-height fix.\n\n2. **Spot the drooping bridge.** A flat 30 mm span sags 4 mm downward in the middle despite solid end towers:\n   - Line 1: Bridge span `s = 30` mm\n   - Line 2: Part-cooling fan = 0 percent\n   - Line 3: `T_n = 205` deg C\n   - Line 4: Base adhesion confirmed firm on PEI sheet\n   Identify the violating line and state the cheapest slicer adjustment to freeze the span taut.\n\n3. **Find the missing base-anchor defect.** A supported overhang knocks loose halfway up a tall print:\n   - Line 1: `theta = 60` deg, supports = ON\n   - Line 2: Cooling fan = 100 percent\n   - Line 3: Support first-layer squish too high (`z_0 = 0.36` mm)\n   - Line 4: Part height = 80 mm\n   Explain which line starts the knock-loose failure and why supports alone cannot prevent it.\n\n> [!SOLUTION]\n> 1. **Line 1** (`h = 0.30` mm) forces a 0.30 mm step-out on a 0.4 mm bead, leaving only 0.10 mm (25 percent) of overlap. Lowering `h` to 0.20 mm restores 50 percent overlap (`dx = 0.20` mm) without turning on supports.\n> 2. **Line 2** turns off the part-cooling fan, leaving molten PLA soft across the entire 30 mm gap. Raise bridge cooling fan speed to 100 percent so extruded strands stiffen immediately after leaving the nozzle.\n> 3. **Line 3** weakens the support tower's grip on the build plate. Because the tall support column rides on a round, un-squished base, lateral nozzle drag tips the pillar over regardless of the 60-degree support setting.\n\n## References\n\n- Prusa Research (2024). *Support Material (PrusaSlicer Documentation).* https://help.prusa3d.com/article/support-material_1698\n- All3DP (2024). *3D Printing Overhangs and Bridging Guide.* https://all3dp.com/2/3d-printing-overhang-how-to-master-overhangs-exceeding-45/",
+  "plan": {
+    "terms": [
+      "overhang angle",
+      "layer overlap",
+      "bridging",
+      "support interface"
+    ],
+    "prereqs_reused": {
+      "layer-height-and-nozzle-width": "orifice width and vertical slice thickness",
+      "bed-adhesion-and-first-layer": "squish and bed heat base grip"
+    },
+    "step2_new_symbols": [
+      "theta",
+      "dx",
+      "s"
+    ],
+    "steps": [
+      "1. Stepping Outward Without Falling -> plain overview of overhangs, bridges, and support structures",
+      "2. Computing Safe Overlap on a Slope -> failure-driven trace using angle theta, step-out dx, and span s",
+      "3. Support Thresholds and Debug Trace -> formalize the 45-degree rule and run the debug-trace problem set"
+    ]
+  }
+}

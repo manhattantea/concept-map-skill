@@ -1,0 +1,54 @@
+{
+  "id": "fundamental-theorem-of-calculus",
+  "title": "Fundamental Theorem of Calculus",
+  "domain": "calculus-integrals",
+  "description": "Links exact accumulated area between endpoints directly to subtracting antiderivative values at those endpoints.",
+  "role": "composite",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "calculus",
+    "theorem"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "definite-integral",
+    "antiderivative"
+  ],
+  "composed_of": [
+    "definite-integral",
+    "antiderivative"
+  ],
+  "related": [
+    "u-substitution"
+  ],
+  "lesson": "## Linking Area Directly to Endpoints\n\n**The Fundamental Theorem of Calculus links the exact accumulated area under a curve directly to subtracting antiderivative values at the two endpoints.** It replaces tedious infinite rectangle limits with fast, exact algebra.\n\nInstead of slicing an interval into thousands of thin strips, you find one antiderivative of the rate function and evaluate it only at the finish line and the starting line. Their difference captures all the accumulated change across the entire interval.\n\n- **Exact area side:** The total signed area accumulated between the two bounds.\n- **Endpoint difference:** The antiderivative at the upper bound minus its value at the lower bound.\n- **Net change meaning:** Accumulating a rate over time yields the total change in the quantity. This turns geometric area questions into direct algebraic subtraction.\n\nYou will use the same moving-cart velocity model here to connect the exact area under a speed graph directly to subtracting the cart's position values at the start and end times.\n\n## Computing Distance Without Slice Limits\n\nRecall [[definite-integral]] (exact signed area as rectangle widths vanish) and [[antiderivative]] (function whose derivative matches the given rate). For cart velocity v(t) = 2t m/s on [0, 4], we previously took a limit of thin rectangles to reach 16 m.\n\nPredict whether you need to know the cart's starting position C to find total distance traveled from t = 0 s to t = 4 s. Try using F(t) = t^2 + C. Evaluating at the endpoints gives F(4) - F(0) = (16 + C) - (0 + C) = 16 m.\n\nThe unknown constant C cancels out completely because it appears in both F(b) and F(a). Without this theorem, you would have to build a custom limit formula for every new curve shape, which becomes nearly impossible for polynomials of high degree.\n\nIf f is continuous on [a, b] and F is any antiderivative of f, then the definite integral from a to b of f(x) dx equals F(b) - F(a).\n\n| Symbol | Meaning | Value in cart example |\n| :--- | :--- | :--- |\n| F(b) | Antiderivative at upper bound | F(4) = 16 + C m |\n| F(a) | Antiderivative at lower bound | F(0) = 0 + C m |\n| C | Canceling constant | disappears in F(b) - F(a) |\n\nIf you accidentally compute F(a) - F(b) instead of F(b) - F(a), your answer has the exact opposite sign. The theorem also requires f to be continuous on [a, b]; if there is a vertical asymptote inside the interval, such as 1/x^2 on [-1, 1], blindly subtracting F(1) - F(-1) produces a nonsensical negative area for a strictly positive curve.\n\n## Practice Set on Endpoint Evaluation\n\nEvaluate each definite integral below by finding an antiderivative and subtracting its endpoint values. Verify that each integrand stays continuous across the interval.\n\n1. Evaluate the definite integral of f(x) = 3x^2 from 0 to 2.\n2. Evaluate the definite integral of f(x) = 4x + 1 from 1 to 3.\n3. Evaluate the definite integral of f(x) = 6x^2 - 2x from 0 to 2.\n4. Evaluate the definite integral of f(x) = x^(-2) from 1 to 2.\n\n> [!SOLUTION]\n> 1. Antiderivative F(x) = x^3. F(2) - F(0) = 8 - 0 = 8.\n> 2. Antiderivative F(x) = 2x^2 + x. F(3) - F(1) = (18 + 3) - (2 + 1) = 21 - 3 = 18.\n> 3. Antiderivative F(x) = 2x^3 - x^2. F(2) - F(0) = (16 - 4) - 0 = 12.\n> 4. Antiderivative F(x) = -1/x. F(2) - F(1) = (-0.5) - (-1) = 0.5.\n\nThe Fundamental Theorem of Calculus collapses an infinite sum of rectangles into F(b) - F(a), where any constant + C cancels out. Explain back why blindly applying F(b) - F(a) to 1/x^2 on [-1, 1] gives a wrong negative answer.\n\n- Check that you subtracted F(lower) from F(upper) in the right order.\n- Check that F'(x) equals the original integrand before substituting endpoints.\n- Check that the integrand has no vertical asymptotes inside [a, b].\n\n## References\n\n- Strang, G. & Herman, E. (2016). *Calculus Volume 1*, Chapter 5, Section 5.3 The Fundamental Theorem of Calculus. OpenStax. (reinterpreted with fresh examples)\n- Stewart, J. (2020). *Calculus: Early Transcendentals*, Chapter 5, Section 5.3 The Fundamental Theorem of Calculus. (reinterpreted)",
+  "plan": {
+    "terms": [
+      "evaluation theorem",
+      "net change",
+      "endpoint difference",
+      "constant cancellation"
+    ],
+    "prereqs_reused": {
+      "definite-integral": "exact signed area as rectangle widths vanish",
+      "antiderivative": "function whose derivative matches the given rate"
+    },
+    "step2_new_symbols": [
+      "F(b)",
+      "F(a)",
+      "C"
+    ],
+    "steps": [
+      "1. Linking Area Directly to Endpoints -> plain overview of evaluating exact area without infinite limits",
+      "2. Computing Distance Without Slice Limits -> evaluate v(t) = 2t on [0, 4] by subtracting antiderivative values",
+      "3. Evaluation Rule and Constant Cancellation -> formal theorem, symbol table, and why + C cancels",
+      "4. Practice Set on Endpoint Evaluation -> unspoiled drill-set problems and solution box"
+    ]
+  }
+}

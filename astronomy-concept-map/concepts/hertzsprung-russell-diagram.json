@@ -1,0 +1,52 @@
+{
+  "id": "hertzsprung-russell-diagram",
+  "title": "Hertzsprung-Russell Diagram",
+  "domain": "astronomy",
+  "description": "Plots stellar intrinsic brightness against surface temperature to classify stars into evolutionary groups.",
+  "role": "composite",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "astronomy",
+    "classification"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "apparent-and-absolute-magnitude",
+    "parallax-distance"
+  ],
+  "composed_of": [
+    "apparent-and-absolute-magnitude",
+    "parallax-distance"
+  ],
+  "related": [],
+  "lesson": "## Sorting Stars by Brightness and Color\n\n**The Hertzsprung-Russell diagram plots stars' intrinsic brightness against their surface temperature to sort them into distinct evolutionary groups.** It lives in stellar astrophysics as the main map for tracking how stars age.\n\nRather than scattering randomly across the chart, most stars cluster along a narrow diagonal band called the main sequence. Cool, huge red giants sit in the upper right, while tiny, scorching white dwarfs sit in the lower left.\n\n- **Vertical axis:** Intrinsic brightness (absolute magnitude or luminosity) increasing upward.\n- **Horizontal axis:** Surface temperature plotted backward, with hot blue stars on the left.\n- **Major groups:** Main sequence, red giants, supergiants, and white dwarfs. Each region corresponds to a distinct stage of nuclear burning and stellar radius.\n\nBecause both temperature and true brightness are readable from starlight and distance measurements, plotting a single star on this chart immediately reveals its approximate physical size and life stage.\n\n## Placing the Sun and Two Neighbors\n\nRecall [[parallax-distance]] (measures star distance in parsecs from angle shift) and [[apparent-and-absolute-magnitude]] (compares observed brightness to ten-parsec baseline). Combining both yields a star's true absolute magnitude M, placing it vertically on the chart.\n\nPlace the Sun on the diagram at surface temperature T = 5800 K and luminosity L = 1.0 solar luminosity (M = +4.8 mag). It sits comfortably near the middle of the main sequence.\n\nNow test a cool red giant at T = 2900 K (half the Sun's temperature) that shines at L = 100 solar luminosities. Predict how it can outshine the Sun while being much cooler. Because luminosity depends on surface area, the giant must be enormously larger in radius.\n\nStellar luminosity follows the Stefan-Boltzmann law: L / L_sun = (R / R_sun)^2 * (T / T_sun)^4.\n\n| Symbol | Meaning | Value in Sun example |\n| :--- | :--- | :--- |\n| L | Stellar luminosity | 1.0 L_sun |\n| T | Surface temperature | 5800 K |\n| R | Stellar radius | 1.0 R_sun |\n\nFor the red giant with T / T_sun = 0.5 and L / L_sun = 100, (0.5)^4 = 1/16, so (R / R_sun)^2 = 100 * 16 = 1600, meaning its radius is 40 R_sun. A classic chart-reading mistake is forgetting that temperature runs right-to-left, placing hot blue stars on the wrong side.\n\n## Faded Steps on Stellar Regions\n\nComplete the three faded luminosity checks below before opening the solution box. Track the square on radius and the fourth power on temperature.\n\n1. Partially faded: A white dwarf has T / T_sun = 2 and R / R_sun = 0.01. Compute L / L_sun = (0.01)^2 * (___)^4 = 0.0001 * 16 = 0.0016 L_sun.\n2. More faded: A main-sequence star has T / T_sun = 2 and R / R_sun = 2. Compute L / L_sun = (___)^2 * (___)^4 = 64 L_sun.\n3. Cold clone: A cool star has T / T_sun = 0.5 and R / R_sun = 10. Find its luminosity L / L_sun.\n\n> [!SOLUTION]\n> 1. Missing value is 2. (0.01)^2 * 2^4 = 0.0001 * 16 = 0.0016 L_sun.\n> 2. Missing values are 2 and 2. 2^2 * 2^4 = 4 * 16 = 64 L_sun.\n> 3. L / L_sun = (10)^2 * (0.5)^4 = 100 * (1/16) = 6.25 L_sun.\n\nThe Hertzsprung-Russell diagram turns distance-corrected brightness and surface temperature into a visual radius map, where giants sit upper right and white dwarfs sit lower left. Explain back why a star cooler than the Sun can still sit high above the Sun on the diagram.\n\n- Check that hot temperatures sit on the left and cool temperatures sit on the right.\n- Check that you compute distance-corrected absolute magnitude before plotting vertically.\n- Check that radius is squared while temperature is raised to the fourth power.\n\n## References\n\n- Fraknoi, A., Morrison, D., & Wolff, S. (2022). *Astronomy 2e*, Chapter 18, Section 18.4 The H-R Diagram. OpenStax. (reinterpreted with fresh numbers)\n- Carroll, B. W. & Ostlie, D. A. (2017). *An Introduction to Modern Astrophysics*, Chapter 8. (reinterpreted)",
+  "plan": {
+    "terms": [
+      "main sequence",
+      "red giant",
+      "white dwarf",
+      "surface temperature"
+    ],
+    "prereqs_reused": {
+      "apparent-and-absolute-magnitude": "compares observed brightness to ten-parsec baseline",
+      "parallax-distance": "measures star distance in parsecs from angle shift"
+    },
+    "step2_new_symbols": [
+      "L",
+      "T",
+      "R"
+    ],
+    "steps": [
+      "1. Sorting Stars by Brightness and Color -> plain overview of plotting intrinsic brightness against temperature",
+      "2. Placing the Sun and Two Neighbors -> locate a main-sequence star, giant, and white dwarf",
+      "3. Stefan-Boltzmann Rule and Reversed Axis -> L proportional to R^2 * T^4, symbol table, and hot-left axis",
+      "4. Faded Steps on Stellar Regions -> faded-steps problem chain and solution box"
+    ]
+  }
+}

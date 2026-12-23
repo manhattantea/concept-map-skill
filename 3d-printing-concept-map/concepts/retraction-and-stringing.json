@@ -1,0 +1,49 @@
+{
+  "id": "retraction-and-stringing",
+  "title": "Retraction and Stringing",
+  "domain": "3d-printing",
+  "description": "Pulling filament backward before travel moves drops nozzle pressure and prevents thin plastic threads between features.",
+  "role": "operation",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "fdm",
+    "travel",
+    "calibration"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "extrusion-multiplier-and-flow"
+  ],
+  "composed_of": [],
+  "related": [
+    "extrusion-multiplier-and-flow"
+  ],
+  "lesson": "## Relieving Melt Pressure Before Travel\n\n**Retraction pulls filament backward before a non-printing travel move so trapped nozzle pressure cannot ooze thin plastic threads.** Those unwanted wisps between separate towers are called stringing. Clean retraction leaves sharp vertical edges with zero cobwebs to trim afterward.\n\nWhen our 0.4 mm brass nozzle prints PLA at 205 deg C, molten plastic inside the tip acts like a compressed spring. Moving across an open gap without relieving that pressure lets gravity and residual force drag a fine hair across empty air. Tuning pullback distance and speed cuts that dribble sharply.\n\n- **Retraction distance:** length of filament pulled back out of the melt zone before traveling.\n- **Retraction speed:** how quickly the extruder gear reverses to drop pressure without stripping plastic.\n- **Nozzle temperature:** hotter PLA runs thinner and oozes more readily across wide open gaps.\n- **Travel speed:** moving faster between towers shortens the time soft plastic has to stretch into thin threads.\n\n## Stopping Thin Cobwebs Between Towers\n\nUsing [[extrusion-multiplier-and-flow]] (scaling plastic volume to match target line width), verify that flow is already tuned so excess plastic is not inflating nozzle pressure. Print a two-tower test spaced 30 mm apart on our 0.4 mm nozzle. Let `r_d` be retraction distance, `r_s` be retraction speed, and `T_n` be nozzle temperature.\n\nOn the first attempt with `r_d = 0.0` mm and `T_n = 205` deg C, every travel move drags thick horizontal hairs between both towers. Predict what happens when you add a small pullback of `r_d = 0.8` mm at `r_s = 40` mm/s on a direct-drive extruder. Residual pressure drops immediately, eliminating most strings while keeping the melt zone primed for the next tower.\n\nCranking pullback too far causes a severe failure. Setting `r_d = 6.0` mm on a direct-drive hotend pulls molten PLA up into the cold metal heatbreak. After 20 minutes, that cooled plug jams the nozzle completely and halts extrusion mid-print.\n\nTemperature interacts directly with pullback. Printing the same towers at `T_n = 225` deg C makes PLA watery enough to ooze even with `r_d = 0.8` mm. Lowering `T_n` back to 200 deg C thickens the melt slightly and restores clean empty air between towers.\n\n## Pressure-Relief Rules and Debug Trace\n\n**Use the shortest retraction distance that eliminates strings without dragging hot plastic into the cold zone.** Direct-drive extruders need only 0.4 mm to 1.5 mm, while longer Bowden tubes require 3.0 mm to 6.0 mm because the flexible tube absorbs slack.\n\n| Symbol | Meaning | Value in example |\n| --- | --- | --- |\n| `r_d` | Retraction distance | 0.8 mm |\n| `r_s` | Retraction speed | 40 mm/s |\n| `T_n` | Nozzle temperature | 205 deg C |\n\nKeeping `r_d = 0.8` mm while raising travel speed from 120 mm/s to 200 mm/s shortens ooze time without risking a heatbreak jam. Pushing `r_d` past 2.0 mm on a direct-drive extruder triggers heat-creep clogs instead of cleaner towers. Trace the faults below to find the first bad setting.\n\n1. **Catch the mid-print jam.** A direct-drive PLA printer stops extruding 30 minutes into a multi-tower print:\n   - Line 1: Extruder type = direct-drive\n   - Line 2: Nozzle temperature `T_n = 205` deg C\n   - Line 3: Retraction distance `r_d = 6.0` mm\n   - Line 4: Retraction speed `r_s = 40` mm/s\n   Name the bad line, explain why it jams the nozzle, and give a safe direct-drive replacement.\n\n2. **Find the overheating-ooze line.** Fine wispy hairs still appear even after setting a valid pullback distance:\n   - Line 1: Direct-drive `r_d = 0.8` mm\n   - Line 2: Retraction speed `r_s = 40` mm/s\n   - Line 3: PLA nozzle temperature `T_n = 230` deg C\n   - Line 4: Travel speed = 150 mm/s\n   Identify the first bad line and state the minimal temperature adjustment before increasing `r_d`.\n\n3. **Spot the flow-masking error.** Thick blobs sit on the edges of every travel start after tuning retraction:\n   - Line 1: `r_d = 1.0` mm, `r_s = 40` mm/s\n   - Line 2: Extrusion multiplier `f = 1.12` (uncalibrated)\n   - Line 3: `T_n = 205` deg C\n   - Line 4: Planned fix: raise `r_d` to 2.5 mm\n   Explain why Line 4 treats the wrong symptom and name the earlier check required first.\n\n> [!SOLUTION]\n> 1. **Line 3** copies a Bowden-length retraction onto a direct-drive hotend. Pulling molten PLA 6.0 mm upward freezes plastic inside the cold heatbreak and clogs the tip. Reduce `r_d` to 0.8 mm (within 0.4 mm to 1.5 mm).\n> 2. **Line 3** heats PLA to 230 deg C, lowering viscosity enough that gravity drains plastic past a valid retraction. Drop `T_n` by 25 deg C to 205 deg C (or 200 deg C) before touching `r_d`.\n> 3. **Line 4** masks an over-extrusion problem (`f = 1.12` on Line 2) with excessive retraction. Excess flow over-pressurizes the melt chamber, so recalibrate `f` first with a single-wall cube before retuning `r_d`.\n\n## References\n\n- Prusa Research (2024). *Stringing and Oozing (PrusaSlicer Documentation).* https://help.prusa3d.com/article/stringing-and-oozing_1805\n- Ellis, A. (2024). *Ellis' Print Tuning Guide: Retraction.* https://ellis3dp.com/Print-Tuning-Guide/articles/retraction.html",
+  "plan": {
+    "terms": [
+      "retraction distance",
+      "retraction speed",
+      "nozzle ooze",
+      "stringing"
+    ],
+    "prereqs_reused": {
+      "extrusion-multiplier-and-flow": "scaling plastic volume to match target line width"
+    },
+    "step2_new_symbols": [
+      "r_d",
+      "r_s",
+      "T_n"
+    ],
+    "steps": [
+      "1. Relieving Melt Pressure Before Travel -> plain overview of retraction and stringing during non-printing moves",
+      "2. Stopping Thin Cobwebs Between Towers -> failure-driven trace using r_d, r_s, and nozzle temperature T_n",
+      "3. Pressure-Relief Rules and Debug Trace -> formalize safe bounds and run the debug-trace problem set"
+    ]
+  }
+}

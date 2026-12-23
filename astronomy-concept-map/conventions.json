@@ -1,0 +1,10 @@
+{
+	"problem_style": "faded-steps",
+	"notation": {
+		"parallax": "p in arcseconds (arcsec), distance d in parsecs (pc) = 1 / p",
+		"orbit": "P in Earth years, semi-major axis a in astronomical units (AU)",
+		"magnitudes": "m = apparent magnitude, M = absolute magnitude at 10 pc",
+		"gravity": "G = 6.674e-11 N*m^2/kg^2, mass M in kg, radius R in m"
+	},
+	"units": "Show units on every intermediate step (pc, AU, yr, mag, km/s, K)."
+}

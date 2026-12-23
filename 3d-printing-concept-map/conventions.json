@@ -1,0 +1,19 @@
+{
+	"domain": "3d-printing",
+	"tier": "primer",
+	"problem_style": "debug-trace",
+	"units": {
+		"length": "mm",
+		"volume": "mm^3",
+		"temperature": "deg C",
+		"speed": "mm/s",
+		"flow_ratio": "dimensionless multiplier (default 1.00)"
+	},
+	"notation": {
+		"d_n": "nozzle orifice diameter (standard 0.4 mm)",
+		"h": "layer height (mm)",
+		"w": "extruded line width (mm)",
+		"f": "extrusion multiplier / flow ratio"
+	},
+	"default_cast": "0.4 mm brass nozzle printing PLA (205 deg C nozzle, 60 deg C bed) with 0.2 mm layer height on a smooth PEI sheet"
+}

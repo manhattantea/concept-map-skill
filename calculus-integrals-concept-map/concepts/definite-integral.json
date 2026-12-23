@@ -1,0 +1,50 @@
+{
+  "id": "definite-integral",
+  "title": "Definite Integral",
+  "domain": "calculus-integrals",
+  "description": "Exact signed area accumulated by a function between two endpoints as rectangle widths shrink.",
+  "role": "operation",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "calculus",
+    "integration"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "riemann-sum"
+  ],
+  "composed_of": [],
+  "related": [
+    "fundamental-theorem-of-calculus",
+    "u-substitution"
+  ],
+  "lesson": "## Exact Area as Widths Vanish\n\n**A definite integral is the exact signed area accumulated by a function between two endpoints as rectangle widths shrink to zero.** It lives in physics, probability, and engineering whenever an approximation from thin slices is not accurate enough.\n\nWith a finite number of rectangles, flat tops miss slanted or curved roofs. Taking the limit as the slice count grows without bound eliminates those tiny triangular gaps and pins down a single exact number.\n\n- **Integration bounds:** The lower and upper endpoints enclosing the horizontal interval.\n- **Integrand:** The function whose signed height is accumulated across the interval.\n- **Limit process:** Letting slice widths approach zero so the approximation converges to one value. Because real curves bend continuously, only the limiting value guarantees zero gap error across every subinterval.\n\nYou will use the same moving-cart velocity model across this entire lesson, starting from four coarse slices and tightening them until the gap between left and right estimates completely disappears.\n\n## Closing the Gap on a Line\n\nRecall [[riemann-sum]] (adding thin rectangle areas across subintervals). On velocity v(t) = 2t m/s from a = 0 s to b = 4 s, n = 4 right-endpoint slices gave 20 m while left-endpoint slices gave 12 m, leaving an 8 m gap.\n\nPredict what happens to that gap if you double n to 8, then to 100. With n = 8 and width dx = 0.5 s, right endpoints give 18 m and left endpoints give 14 m, cutting the gap in half to 4 m.\n\nWith n = 100 and width dx = 0.04 s, the right sum drops to 16.32 m and the left sum rises to 15.68 m, a gap of only 0.64 m. Because the error is 32 / n, letting n grow to infinity drives the gap to zero and forces both sums to converge to the exact definite integral of 16 m.\n\nWe write the exact limit of the sum as the integral from a to b of f(x) dx. The elongated S symbol stands for an infinite sum, and dx marks the vanishing slice width.\n\n| Symbol | Meaning | Value in cart example |\n| :--- | :--- | :--- |\n| a | Lower endpoint | 0 s |\n| b | Upper endpoint | 4 s |\n| dx | Infinitesimal slice width | approaches 0 s |\n\nIf you reverse the bounds from [a, b] to [b, a], dx flips sign from positive to negative, so the integral negates. A zero-width interval from a to a always equals 0. If f(x) has a jump discontinuity, standard Riemann limits fail only if the function has infinitely many wild jumps.\n\n## Practice Set on Exact Area\n\nUse geometry and sign rules to compute each exact definite integral below before opening the solution box. Pay close attention to regions below the axis and reversed endpoints.\n\n1. Compute the exact definite integral of f(x) = 3 from a = 1 to b = 5 using rectangle geometry.\n2. Compute the exact definite integral of f(x) = 2x from a = 0 to b = 3 using triangle geometry.\n3. Compute the exact definite integral of f(x) = x from a = -2 to b = 2 using signed triangle areas.\n4. Compute the exact definite integral of f(x) = 4 from a = 6 to b = 2 (reversed bounds).\n\n> [!SOLUTION]\n> 1. Rectangle of width 5 - 1 = 4 and height 3 gives exact area 4 * 3 = 12.\n> 2. Triangle of base 3 and height 6 gives exact area 0.5 * 3 * 6 = 9.\n> 3. Area on [-2, 0] is -2 and area on [0, 2] is +2. Total signed area is -2 + 2 = 0.\n> 4. Reversing bounds negates the area on [2, 6]: -(4 * 4) = -16.\n\nThe definite integral eliminates finite-slice error by driving dx to zero, producing a single exact signed area that flips sign when bounds are reversed. Explain back why the definite integral of an odd function over a symmetric interval [-a, a] equals zero.\n\n- Check that the units of the result equal the product of integrand units and horizontal units.\n- Check whether regions below the horizontal axis are subtracted from regions above it.\n- Check the sign of the integral if the lower bound is larger than the upper bound.\n\n## References\n\n- Strang, G. & Herman, E. (2016). *Calculus Volume 1*, Chapter 5, Section 5.2 The Definite Integral. OpenStax. (reinterpreted with fresh examples)\n- Stewart, J. (2020). *Calculus: Early Transcendentals*, Chapter 5, Section 5.2 The Definite Integral. (reinterpreted)",
+  "plan": {
+    "terms": [
+      "limit of sums",
+      "signed area",
+      "integration bounds",
+      "integrand"
+    ],
+    "prereqs_reused": {
+      "riemann-sum": "adding thin rectangle areas across subintervals"
+    },
+    "step2_new_symbols": [
+      "a",
+      "b",
+      "dx"
+    ],
+    "steps": [
+      "1. Exact Area as Widths Vanish -> plain overview of turning rectangle approximations into exact signed area",
+      "2. Closing the Gap on a Line -> push riemann-sum from n = 4 to infinity on v(t) = 2t",
+      "3. Integral Notation and Sign Bounds -> formal notation, symbol table, and swapping integration limits",
+      "4. Practice Set on Exact Area -> unspoiled drill-set problems and solution box"
+    ]
+  }
+}

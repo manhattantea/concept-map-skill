@@ -1,0 +1,45 @@
+{
+  "id": "parallax-distance",
+  "title": "Parallax Distance",
+  "domain": "astronomy",
+  "description": "Measures a nearby star's distance from its tiny apparent shift as Earth orbits the Sun.",
+  "role": "operation",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": true,
+  "status": "generated",
+  "tags": [
+    "foundational",
+    "astronomy"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [],
+  "composed_of": [],
+  "related": [
+    "apparent-and-absolute-magnitude",
+    "hertzsprung-russell-diagram"
+  ],
+  "lesson": "## Measuring Star Shift From Earth's Orbit\n\n**Parallax distance measures how far away a nearby star lies by tracking its tiny apparent shift against background stars as Earth orbits the Sun.** It lives in astrometry and forms the first rung of the cosmic distance ladder.\n\nHold a thumb up in front of your face and blink left and right. Your thumb jumps sideways against the distant wall. Astronomers use Earth's orbit as a giant two-position camera separated by six months.\n\n- **Baseline:** The 1 AU radius from Earth to the Sun that sets the triangle base.\n- **Parallax angle:** Half the total angular shift of the star across six months.\n- **Parsec:** The distance at which a star shows a parallax angle of exactly 1 arcsecond.\n\n## Converting Tiny Angles Into Parsecs\n\nMeasure the parallax angle p in arcseconds (arcsec), where 1 degree equals 3600 arcsec, and distance d in parsecs (pc). For a nearby star showing p = 0.50 arcsec, the distance is d = 1 / 0.50 = 2.0 pc.\n\nPredict what happens if you forget to halve the six-month shift angle. Using the full 1.00 arcsec swing instead of p = 0.50 arcsec yields d = 1 / 1.00 = 1.0 pc, cutting the true distance in half.\n\nNow push the star ten times farther away to d = 20 pc. Its parallax shrinks to p = 1 / 20 = 0.05 arcsec. From the ground, Earth's atmosphere blurs starlight by roughly 0.5 to 1.0 arcsec, so tiny angles below 0.01 arcsec vanish into noise without space telescopes like Gaia.\n\nBecause stellar triangles are extraordinarily skinny, the small-angle approximation replaces tangent(p) with p in radians. Choosing parsecs as the distance unit and arcseconds as the angle unit collapses the formula to d = 1 / p.\n\n| Symbol | Meaning | Value in example |\n| :--- | :--- | :--- |\n| p | Parallax angle | 0.50 arcsec |\n| d | Distance in parsecs | 2.0 pc |\n| AU | Earth-Sun baseline radius | 1 AU |\n\nIf p drops to 0 arcsec, dividing by zero diverges, meaning the star is too distant for parallax measurement. Because 1 pc equals about 3.26 light-years, a star at 2.0 pc lies 6.52 light-years away.\n\n## Faded Steps on Stellar Distances\n\nFill in the blanks from top to bottom as the scaffolding fades away. Solve the final cold clone independently before opening the solution box.\n\n1. Partially faded: A star has parallax p = 0.25 arcsec. Using d = 1 / p, substitute d = 1 / ___ = 4.0 pc. Convert to light-years: 4.0 pc * 3.26 ly/pc = 13.04 ly.\n2. More faded: A star has parallax p = 0.04 arcsec. Compute d = ___ / ___ = 25.0 pc. Convert to light-years: 25.0 pc * 3.26 ly/pc = ___ ly.\n3. Cold clone: A star shows a total six-month angular shift of 0.40 arcsec. Find its parallax angle p, its distance d in parsecs, and its distance in light-years.\n\n> [!SOLUTION]\n> 1. Missing value is 0.25 arcsec. d = 1 / 0.25 = 4.0 pc = 13.04 ly.\n> 2. Missing values are 1 and 0.04 arcsec, giving d = 25.0 pc. 25.0 * 3.26 = 81.5 ly.\n> 3. Halve the full six-month shift: p = 0.40 / 2 = 0.20 arcsec. Then d = 1 / 0.20 = 5.0 pc, and 5.0 * 3.26 = 16.3 ly.\n\nParallax distance converts a tiny annual angle shift into a direct triangle distance in parsecs, provided you halve the six-month swing and stay inside instrument angular limits. Explain back why using the full six-month shift angle cuts every calculated distance in half.\n\n- Check that p is half the full six-month shift, not the full shift.\n- Check that p is in arcseconds before computing d = 1 / p.\n- Check that you multiply parsecs by 3.26 to convert to light-years.\n\n## References\n\n- Fraknoi, A., Morrison, D., & Wolff, S. (2022). *Astronomy 2e*, Chapter 19, Section 19.2 Surveying the Stars. OpenStax. (reinterpreted with fresh numbers)\n- Carroll, B. W. & Ostlie, D. A. (2017). *An Introduction to Modern Astrophysics*, Chapter 3. (reinterpreted)",
+  "plan": {
+    "terms": [
+      "parallax angle",
+      "baseline",
+      "parsec",
+      "arcsecond"
+    ],
+    "step2_new_symbols": [
+      "p",
+      "d",
+      "AU"
+    ],
+    "steps": [
+      "1. Measuring Star Shift From Earth's Orbit -> plain overview of stellar parallax and baseline",
+      "2. Converting Tiny Angles Into Parsecs -> compute distance from p = 0.50 arcsec and 0.10 arcsec",
+      "3. Small-Angle Rule and Distance Limits -> formula d = 1 / p, symbol table, and ground-blur limit",
+      "4. Faded Steps on Stellar Distances -> faded-steps problem chain and solution box"
+    ]
+  }
+}

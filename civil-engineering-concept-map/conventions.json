@@ -1,0 +1,21 @@
+{
+	"domain": "civil-engineering",
+	"tier": "primer",
+	"problem_style": "counterexample",
+	"units": {
+		"force": "kN",
+		"distributed_load": "kN/m",
+		"length": "m (mm for section dimensions)",
+		"moment": "kN*m",
+		"stress_or_pressure": "kPa (kN/m^2) or MPa (N/mm^2)"
+	},
+	"notation": {
+		"w": "uniformly distributed load (kN/m)",
+		"L": "clear span or unbraced column length (m)",
+		"P": "axial or concentrated point load (kN)",
+		"M": "bending moment (kN*m)",
+		"V": "shear force (kN)",
+		"q": "soil bearing pressure (kPa)"
+	},
+	"default_cast": "a single-bay steel-and-concrete framing bay with a 6.0 m span, 3.6 m column height, and sandy clay soil rated at 150 kPa allowable bearing pressure"
+}

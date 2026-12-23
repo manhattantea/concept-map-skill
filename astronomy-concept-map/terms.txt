@@ -1,0 +1,5 @@
+apparent-and-absolute-magnitude
+escape-velocity
+hertzsprung-russell-diagram
+kepler-third-law
+parallax-distance

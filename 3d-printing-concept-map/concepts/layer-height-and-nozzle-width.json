@@ -1,0 +1,44 @@
+{
+  "id": "layer-height-and-nozzle-width",
+  "title": "Layer Height and Nozzle Width",
+  "domain": "3d-printing",
+  "description": "Nozzle orifice diameter sets bead width, while layer height sets vertical step size between stacked plastic paths.",
+  "role": "primitive",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": true,
+  "status": "generated",
+  "tags": [
+    "fdm",
+    "geometry",
+    "foundational"
+  ],
+  "lesson_tags": [
+    "interactive-quiz"
+  ],
+  "prerequisites": [],
+  "composed_of": [],
+  "related": [
+    "extrusion-multiplier-and-flow",
+    "bed-adhesion-and-first-layer"
+  ],
+  "lesson": "## Orifice Size and Vertical Step\n\n**Nozzle diameter sets how wide a plastic line prints, while layer height sets how tall each vertical slice is.** Together, these two numbers define the basic building block of fused filament printing inside a slicer. Every horizontal shell, wall, and curved slope is stacked out of beads with these two dimensions.\n\nA standard brass nozzle has an orifice diameter of 0.4 mm, printing PLA at 205 deg C on a 60 deg C smooth PEI sheet. The nozzle extrudes a flattened oval bead rather than a round tube. Slicing a 20 mm tall part into thin vertical steps determines both surface smoothness and total print time.\n\n- **Bead width:** stays close to the nozzle orifice size so neighboring paths overlap slightly without squeezing out messy edges.\n- **Layer height:** stays smaller than the orifice size so the nozzle tip presses each soft bead flat against the previous one.\n- **Trade-off:** thinner slices hide stair-stepping on sloped faces but multiply the number of travel passes and total print time.\n\n## Sizing One Stacked Plastic Bead\n\nOn our 0.4 mm nozzle printing PLA, we test a standard 0.2 mm vertical step. Dividing a 20 mm tall box by 0.2 mm gives exactly 100 stacked passes. Each bead needs enough flat top surface to bond cleanly with the next pass above it.\n\nLet `d_n` be the nozzle orifice diameter, `h` be the layer height, and `w` be the extruded line width. At `d_n = 0.4` mm and `h = 0.2` mm, the ratio `h / d_n` equals 0.50, or 50 percent of the orifice. A default slicer line width of `w = 0.4` mm makes the bead twice as wide as it is tall, producing a stable flat oval.\n\nNow double the step to `h = 0.36` mm on the same 0.4 mm nozzle. The ratio `h / d_n` jumps to 0.90, leaving almost no flat top surface to press the bead down. The round plastic cord peels away easily under sideways load because contact width shrinks drastically.\n\nAt the opposite extreme, dropping to `h = 0.04` mm makes `h / d_n = 0.10`. A 20 mm box now requires 500 passes instead of 100, multiplying print time by five. Tiny vertical wobble or grit on the build plate also equals a huge fraction of one slice.\n\n## Geometry Rule and Debug Trace\n\n**Keep layer height between 25 percent and 75 percent of the nozzle diameter.** For a 0.4 mm nozzle, that safe window spans 0.10 mm to 0.30 mm. Stepping outside either limit sacrifices either mechanical bonding or practical print speed.\n\n| Symbol | Meaning | Value in example |\n| --- | --- | --- |\n| `d_n` | Nozzle orifice diameter | 0.4 mm |\n| `h` | Vertical slice thickness | 0.2 mm |\n| `w` | Target extruded bead width | 0.4 mm |\n\nChanging the nozzle from 0.4 mm to 0.6 mm shifts the safe height window to 0.15 mm through 0.45 mm while keeping the same ratio rule. A single-axis error, setting `h = 0.38` mm on a 0.4 mm nozzle, leaves round, weak beads that split apart with fingernail pressure. Notice how each problem below traces a bad slicer setup back to its first broken line.\n\n1. **Spot the weak-wall bug.** Read this slicer summary for a 0.4 mm brass nozzle printing PLA at 205 deg C:\n   - Line 1: Nozzle diameter `d_n = 0.4` mm\n   - Line 2: Target line width `w = 0.4` mm\n   - Line 3: Layer height `h = 0.35` mm\n   - Line 4: Part height = 14.0 mm, slice count = 40\n   Which line first violates the safe stacking rule, and what single change brings the ratio to 50 percent?\n\n2. **Find the runaway print-time line.** A hobbyist slices a 12.0 mm tall bracket with a 0.4 mm nozzle:\n   - Line 1: `d_n = 0.4` mm, safe lower limit = 0.10 mm\n   - Line 2: `h = 0.06` mm\n   - Line 3: Slice count = 12.0 / 0.06 = 200 slices\n   - Line 4: `h / d_n = 0.15`\n   Identify the violating line, state the ratio threshold it breaks, and give the minimal height adjustment to hit the lower safe boundary.\n\n3. **Catch the swapped-unit defect.** A profile meant for a 0.8 mm nozzle is loaded onto a 0.4 mm printer:\n   - Line 1: Installed nozzle `d_n = 0.4` mm\n   - Line 2: Configured `h = 0.40` mm\n   - Line 3: Configured `w = 0.80` mm\n   - Line 4: Expected ratio `h / d_n = 0.50`\n   Explain why Line 4 is false on the installed hardware and name the cheapest check before starting the print.\n\n> [!SOLUTION]\n> 1. **Line 3** is the first bad line because `h / d_n = 0.35 / 0.40 = 0.875`, exceeding the 0.75 upper limit. Lowering `h` to 0.20 mm restores a 50 percent ratio (70 slices for a 14.0 mm part) and gives a wide, flat bonding surface.\n> 2. **Line 2** breaks the 0.25 lower limit (`0.06 / 0.40 = 0.15`, shown on Line 4). Raising `h` to 0.10 mm hits the lower safe boundary and cuts slice count from 200 down to 120, trimming print time by 40 percent.\n> 3. **Line 4** assumes the 0.8 mm nozzle diameter instead of the installed 0.4 mm tip. On `d_n = 0.4` mm, `h = 0.40` mm gives `h / d_n = 1.00`, leaving zero squish. Check the engraved nozzle size or slicer printer profile against physical hardware before heating.\n\n## References\n\n- Prusa Research (2024). *Layers and Perimeters (PrusaSlicer Documentation).* https://help.prusa3d.com/article/layers-and-perimeters_1748\n- RepRap Wiki (2024). *Nozzle Diameter and Layer Height Guidelines.* https://reprap.org/wiki/Layer_height",
+  "plan": {
+    "terms": [
+      "nozzle diameter",
+      "layer height",
+      "bead width",
+      "vertical resolution"
+    ],
+    "step2_new_symbols": [
+      "d_n",
+      "h",
+      "w"
+    ],
+    "steps": [
+      "1. Orifice Size and Vertical Step -> plain overview of bead width and layer height on a 0.4 mm nozzle",
+      "2. Sizing One Stacked Plastic Bead -> work through 0.2 mm layers, width-to-height ratio, and a 0.35 mm limit test",
+      "3. Geometry Rule and Debug Trace -> formalize the 25 to 75 percent rule, boundary flip, and debug-trace problem set"
+    ]
+  }
+}

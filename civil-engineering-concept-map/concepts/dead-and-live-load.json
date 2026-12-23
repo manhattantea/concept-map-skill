@@ -1,0 +1,44 @@
+{
+  "id": "dead-and-live-load",
+  "title": "Dead and Live Load",
+  "domain": "civil-engineering",
+  "description": "Dead load counts permanent self-weight, while live load counts movable occupancy, furniture, and equipment forces on structures.",
+  "role": "primitive",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": true,
+  "status": "generated",
+  "tags": [
+    "structures",
+    "loads",
+    "foundational"
+  ],
+  "lesson_tags": [
+    "interactive-quiz"
+  ],
+  "prerequisites": [],
+  "composed_of": [],
+  "related": [
+    "bending-moment-and-shear-force",
+    "column-buckling"
+  ],
+  "lesson": "## Permanent Weight and Movable Forces\n\n**Dead load counts the permanent self-weight of a structure, while live load counts movable forces from people, furniture, and equipment.** Structural engineers separate these two categories before sizing any floor or frame member. Because movable forces fluctuate unpredictably, they receive a larger safety multiplier than steady permanent weight.\n\nConsider a single-bay steel-and-concrete framing bay with a 6.0 m span, 3.6 m column height, and sandy clay soil rated at 150 kPa allowable bearing pressure. The concrete slab and steel deck sit in place for the entire life of the building. Office desks, rolling carts, and occupants move in and out every day.\n\n- **Dead load:** permanent fixtures including slab concrete, steel decking, ceiling tiles, and fixed mechanical piping.\n- **Live load:** temporary occupancy weights that can arrive, cluster, or leave completely.\n- **Safety margin:** live load carries a higher multiplier because its peak value is harder to predict than concrete weight.\n\n## Adding Floor Loads With Safety Factors\n\nOn a 1.0 m wide strip of our 6.0 m framing bay, suppose the permanent slab and finishes apply a steady force per meter. Let `D` be the dead load per meter, `L_q` be the live load per meter, and `U` be the factored design load per meter. For concrete and steel strength checks, standard gravity design uses `U = 1.2 * D + 1.6 * L_q`.\n\nTake `D = 8.0` kN/m and `L_q = 4.0` kN/m along the 6.0 m strip. Simply adding them unfactored gives `8.0 + 4.0 = 12.0` kN/m, which leaves zero extra margin for unexpected crowding or slightly thicker concrete. Applying the factored combination yields `U = 1.2 * 8.0 + 1.6 * 4.0 = 9.6 + 6.4 = 16.0` kN/m.\n\nCompare the two multipliers carefully. Raising `D` by 1.0 kN/m adds 1.2 kN/m to `U`, whereas raising `L_q` by 1.0 kN/m adds 1.6 kN/m to `U`. The extra weight of permanent equipment must always be checked against the right category so engineers never under-design a member.\n\n## Load Combination Rule and Counterexamples\n\n**Strength design amplifies uncertain live load more than permanent dead load: `U = 1.2 * D + 1.6 * L_q`.** Engineers also check `U = 1.4 * D` when dead load dominates with zero occupancy. Misclassifying a heavy permanent load as live load, or ignoring factors entirely, leaves a structure under-strength.\n\n| Symbol | Meaning | Value in example |\n| --- | --- | --- |\n| `D` | Permanent dead load per meter | 8.0 kN/m |\n| `L_q` | Movable live load per meter | 4.0 kN/m |\n| `U` | Factored gravity design load | 16.0 kN/m |\n\nDoubling both `D` and `L_q` exactly doubles `U` because the combination is linear. Setting `L_q = 0` flips which equation controls: `1.4 * D` exceeds `1.2 * D + 0`, so the dead-only case governs. Test those boundaries with the counterexample and construction tasks below.\n\n1. **Break the over-broad claim:** \"The combination `U = 1.2 * D + 1.6 * L_q` always produces a larger factored load than `U = 1.4 * D`.\" Give the smallest concrete pair of non-negative loads `(D, L_q)` that disproves this claim, and state the missing qualifier.\n\n2. **Break the classification claim:** \"Moving a 5.0 kN/m rooftop chiller into the live load column is harmless because live load has a larger factor.\" Explain when that statement breaks down in service or uplift checks (cite a concrete counterexample with `D` and `L_q`).\n\n3. **Construct from spec:** Choose one valid pair of dead load `D` and live load `L_q` (both >= 2.0 kN/m) such that total unfactored load `D + L_q` equals exactly 10.0 kN/m and factored load `U = 1.2 * D + 1.6 * L_q` is strictly less than 14.0 kN/m.\n\n> [!SOLUTION]\n> 1. Take `D = 10.0` kN/m and `L_q = 0.0` kN/m. Then `1.2 * 10.0 + 1.6 * 0.0 = 12.0` kN/m, which is smaller than `1.4 * 10.0 = 14.0` kN/m. Missing qualifier: `1.2 * D + 1.6 * L_q` only governs when `1.6 * L_q >= 0.2 * D`, i.e., `L_q >= 0.125 * D`.\n> 2. In an uplift or overturning check where permanent weight *resists* tipping, permanent equipment is reduced (e.g., `0.9 * D`) rather than left out. If a chiller is misclassified as live load (`L_q = 5.0` kN/m, `D = 0`), a future renovation removing the chiller would not be accounted for, or an uplift check ignores its stabilizing mass.\n> 3. Pick `D = 7.0` kN/m and `L_q = 3.0` kN/m. Unfactored sum: `7.0 + 3.0 = 10.0` kN/m. Factored load: `1.2 * 7.0 + 1.6 * 3.0 = 8.4 + 4.8 = 13.2` kN/m, which is strictly less than 14.0 kN/m.\n\n## References\n\n- ASCE (2022). *Minimum Design Loads and Associated Criteria for Buildings and Other Structures (ASCE/SEI 7-22)*, Chapter 2.\n- Hibbeler, R. C. (2020). *Structural Analysis*, 10th ed., Chapter 1. (reinterpreted, not copied verbatim)",
+  "plan": {
+    "terms": [
+      "dead load",
+      "live load",
+      "service load",
+      "factored load"
+    ],
+    "step2_new_symbols": [
+      "D",
+      "L_q",
+      "U"
+    ],
+    "steps": [
+      "1. Permanent Weight and Movable Forces -> plain overview of dead load and live load on a single framing bay",
+      "2. Adding Floor Loads With Safety Factors -> work through D, L_q, and factored load U on a 6.0 m bay",
+      "3. Load Combination Rule and Counterexamples -> formalize strength combination and run counterexample problems"
+    ]
+  }
+}

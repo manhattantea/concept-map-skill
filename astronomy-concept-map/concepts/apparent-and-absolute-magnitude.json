@@ -1,0 +1,49 @@
+{
+  "id": "apparent-and-absolute-magnitude",
+  "title": "Apparent and Absolute Magnitude",
+  "domain": "astronomy",
+  "description": "Compares a star's observed brightness with its intrinsic brightness at ten parsecs.",
+  "role": "representation",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "astronomy",
+    "photometry"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "parallax-distance"
+  ],
+  "composed_of": [],
+  "related": [
+    "hertzsprung-russell-diagram"
+  ],
+  "lesson": "## Comparing Observed and Intrinsic Brightness\n\n**Apparent and absolute magnitude separate how bright a star looks in Earth's sky from how bright it truly shines.** It lives in photometry and lets astronomers compare stars fairly regardless of distance.\n\nA dim candle held close to your eye looks brighter than a distant lighthouse. Apparent magnitude records the brightness we see from Earth, while absolute magnitude imagines placing every star at a standard distance of 10 parsecs.\n\n- **Apparent magnitude:** Observed brightness in the sky, where smaller or negative numbers mean brighter stars.\n- **Absolute magnitude:** True brightness a star would show if placed exactly 10 parsecs from Earth.\n- **Distance modulus:** The difference m - M that grows larger as a star moves farther away. It lets astronomers calculate distance whenever brightness and star type are known.\n\nBecause ancient astronomers ranked stars from first magnitude for the brightest down to sixth for the faintest visible stars, smaller numbers always mean brighter light in both systems.\n\n## Putting Stars on a Ten-Parsec Baseline\n\nRecall [[parallax-distance]] (measures star distance in parsecs from angle shift). Suppose a star lies exactly at d = 10 pc and has apparent magnitude m = 4.0 mag. Because it already sits at the 10 pc baseline, its absolute magnitude is M = 4.0 mag and m - M = 0 mag.\n\nNow predict what happens when you move that same star ten times farther away to d = 100 pc. By the inverse-square law, its brightness drops by a factor of 100, which equals exactly 5 magnitudes fainter.\n\nIts apparent magnitude rises from 4.0 mag to m = 9.0 mag, while its absolute magnitude stays fixed at M = 4.0 mag. The distance modulus becomes m - M = 9.0 - 4.0 = +5.0 mag.\n\nThe exact link between magnitudes and distance d (in parsecs) is the distance modulus equation: m - M = 5 * log10(d / 10).\n\n| Symbol | Meaning | Value in example |\n| :--- | :--- | :--- |\n| m | Apparent magnitude | 9.0 mag |\n| M | Absolute magnitude at 10 pc | 4.0 mag |\n| d | Distance in parsecs | 100 pc |\n\nRemember that the magnitude scale runs backward: brighter objects have smaller numbers. If a star sits closer than 10 pc, such as d = 1.0 pc, then log10(0.1) = -1, giving m - M = -5.0 mag so it looks brighter than its absolute magnitude.\n\n## Faded Steps on Star Magnitudes\n\nWork through the faded magnitude chain below before opening the solution box. Remember that smaller magnitude numbers always represent brighter stars.\n\n1. Partially faded: A star at d = 1000 pc has M = 2.0 mag. Compute m - M = 5 * log10(___ / 10) = 5 * 2 = 10.0 mag. Therefore m = 2.0 + 10.0 = 12.0 mag.\n2. More faded: A star has m = 11.0 mag and M = 1.0 mag. Compute m - M = ___ mag. Since 5 * log10(d / 10) = 10.0, log10(d / 10) = ___, so d = 1000 pc.\n3. Cold clone: A star at d = 100 pc has apparent magnitude m = 6.5 mag. Find its distance modulus m - M and its absolute magnitude M.\n\n> [!SOLUTION]\n> 1. Missing value is 1000 pc. log10(100) = 2, so m - M = 10.0 mag and m = 12.0 mag.\n> 2. Missing values are 10.0 mag and 2. Then d / 10 = 10^2 = 100, so d = 1000 pc.\n> 3. Distance modulus is m - M = 5 * log10(100 / 10) = 5 * 1 = +5.0 mag. Therefore M = 6.5 - 5.0 = 1.5 mag.\n\nApparent magnitude measures observed brightness while absolute magnitude pins every star to 10 pc, linked by m - M = 5 * log10(d / 10). Explain back why a star closer than 10 pc always has a smaller apparent magnitude than absolute magnitude.\n\n- Check that a brighter star always has a smaller (or more negative) magnitude number.\n- Check that d is in parsecs before computing d / 10.\n- Check that m - M is positive for stars farther than 10 pc and negative for closer stars.\n\n## References\n\n- Fraknoi, A., Morrison, D., & Wolff, S. (2022). *Astronomy 2e*, Chapter 17, Section 17.1 The Brightness of Stars. OpenStax. (reinterpreted with fresh numbers)\n- Carroll, B. W. & Ostlie, D. A. (2017). *An Introduction to Modern Astrophysics*, Chapter 3. (reinterpreted)",
+  "plan": {
+    "terms": [
+      "apparent magnitude",
+      "absolute magnitude",
+      "distance modulus",
+      "ten parsecs"
+    ],
+    "prereqs_reused": {
+      "parallax-distance": "measures star distance in parsecs from angle shift"
+    },
+    "step2_new_symbols": [
+      "m",
+      "M",
+      "d"
+    ],
+    "steps": [
+      "1. Comparing Observed and Intrinsic Brightness -> plain overview of apparent versus absolute magnitude",
+      "2. Putting Stars on a Ten-Parsec Baseline -> compute distance modulus m - M for d = 10 pc and d = 100 pc",
+      "3. Distance Modulus Formula and Sign Trap -> m - M = 5 log10(d / 10), symbol table, and backward sign bug",
+      "4. Faded Steps on Star Magnitudes -> faded-steps problem chain and solution box"
+    ]
+  }
+}

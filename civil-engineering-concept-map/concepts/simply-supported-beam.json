@@ -1,0 +1,54 @@
+{
+  "id": "simply-supported-beam",
+  "title": "Simply Supported Beam",
+  "domain": "civil-engineering",
+  "description": "A horizontal member resting on a pin and a roller carries gravity loads to supports through shear and bending.",
+  "role": "composite",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "structures",
+    "beams",
+    "statics"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "dead-and-live-load",
+    "bending-moment-and-shear-force"
+  ],
+  "composed_of": [
+    "dead-and-live-load",
+    "bending-moment-and-shear-force"
+  ],
+  "related": [
+    "column-buckling"
+  ],
+  "lesson": "## Pin and Roller Path to Supports\n\n**A simply supported beam is a horizontal member resting on a pin at one end and a roller at the other, carrying gravity loads through shear and bending.** The pin prevents vertical and horizontal movement while still allowing rotation. The roller blocks vertical movement only, letting the beam expand freely along its length without jamming.\n\nIn our single-bay steel-and-concrete framing bay with a 6.0 m span, the horizontal girder transfers floor weight straight down to the side supports. Because the ends can rotate freely, zero bending moment builds up at either support.\n\n- **Pin support:** provides one vertical reaction and one horizontal reaction, resisting translation in both directions.\n- **Roller support:** provides one vertical reaction only, preventing unwanted thermal locking forces.\n- **Load path:** gravity pushes downward, internal resistance curves the span, and both supports push upward in balance.\n- **Determinacy:** having three total reaction components lets static equilibrium solve every force directly without extra assumptions.\n\n## Sizing End Reactions and Peak Moment\n\nUsing [[dead-and-live-load]] (permanent self-weight and movable occupancy forces), load the 6.0 m framing bay with a uniform factored load `w = 16.0` kN/m over span `L = 6.0` m. Using [[bending-moment-and-shear-force]] (internal sliding and curving resistance across cuts), define each vertical end reaction as `R`.\n\nBy symmetry, each support carries half of the total load: `R = w * L / 2 = 16.0 * 6.0 / 2 = 48.0` kN. Predict what happens to peak midspan bending moment when an architect lengthens the span from 6.0 m to 12.0 m while holding `w = 16.0` kN/m constant. A naive guess doubles the moment because the beam is twice as long.\n\nChecking the true formula `M_max = w * L^2 / 8` reveals a dramatic failure of that naive guess. At `L = 6.0` m, `M_max = 16.0 * 36.0 / 8 = 72.0` kN*m. At `L = 12.0` m, `M_max = 16.0 * 144.0 / 8 = 288.0` kN*m, which is **four times** larger, not twice. Designing for only 144.0 kN*m would overstress the steel girder catastrophically.\n\n## Span-Squared Rule and Counterexamples\n\n**For a simply supported beam under uniform load, end reactions scale linearly with `L`, while peak moment scales with `L^2`.** Because both total load and lever arm grow with span length, doubling `L` quadruples `M_max`.\n\n| Symbol | Meaning | Value in example |\n| --- | --- | --- |\n| `w` | Uniform factored load | 16.0 kN/m |\n| `L` | Clear span length | 6.0 m |\n| `R` | Vertical support reaction | 48.0 kN |\n\nReplacing the roller with a second rigid pin violates the statically determinate setup and traps horizontal expansion forces during temperature swings. Test the scaling and support rules with the counterexample tasks below.\n\n1. **Break the linear-scaling claim:** \"Doubling the clear span `L` of a uniformly loaded simply supported beam doubles both the support reaction `R` and the peak bending moment `M_max`.\" Use `w = 10.0` kN/m at `L = 4.0` m versus `L = 8.0` m to disprove the claim.\n\n2. **Break the zero-moment-everywhere claim:** \"If both ends of a simply supported beam carry zero bending moment, the beam experiences zero bending moment when loaded uniformly.\" Give the exact counterexample at `x = L / 2` for `w = 12.0` kN/m and `L = 5.0` m.\n\n3. **Construct from spec:** Design a uniformly loaded simply supported beam (choose positive `w` in kN/m and `L` in m) such that each vertical reaction `R` is <= 40.0 kN and peak bending moment `M_max` equals exactly 48.0 kN*m.\n\n> [!SOLUTION]\n> 1. At `L = 4.0` m, `R = 10.0 * 4.0 / 2 = 20.0` kN and `M_max = 10.0 * 16.0 / 8 = 20.0` kN*m. At `L = 8.0` m, `R = 40.0` kN (doubled) while `M_max = 10.0 * 64.0 / 8 = 80.0` kN*m (quadrupled, not doubled).\n> 2. Free rotation forces `M = 0` only at the pin (`x = 0`) and roller (`x = L`). At midspan (`x = 2.5` m) with `w = 12.0` kN/m and `L = 5.0` m, `M_max = 12.0 * 25.0 / 8 = 37.5` kN*m.\n> 3. Pick `L = 6.0` m and `w = 10.67` kN/m, or cleanly `L = 8.0` m and `w = 6.0` kN/m: `R = 6.0 * 8.0 / 2 = 24.0` kN (`<= 40.0` kN), and `M_max = 6.0 * 64.0 / 8 = 48.0` kN*m exactly.\n\n## References\n\n- Hibbeler, R. C. (2020). *Structural Analysis*, 10th ed., Chapter 4. (reinterpreted, not copied verbatim)\n- OpenStax (2022). *Engineering Mechanics: Statics*, Beams and Equilibrium.",
+  "plan": {
+    "terms": [
+      "pin support",
+      "roller support",
+      "support reaction",
+      "peak moment"
+    ],
+    "prereqs_reused": {
+      "dead-and-live-load": "permanent self-weight and movable occupancy forces",
+      "bending-moment-and-shear-force": "internal sliding and curving resistance across cuts"
+    },
+    "step2_new_symbols": [
+      "w",
+      "L",
+      "R"
+    ],
+    "steps": [
+      "1. Pin and Roller Path to Supports -> plain overview of a simply supported beam carrying gravity loads",
+      "2. Sizing End Reactions and Peak Moment -> failure-driven trace using uniform load w, span L, and reaction R",
+      "3. Span-Squared Rule and Counterexamples -> formalize M_max = wL^2 / 8 and run counterexample problems"
+    ]
+  }
+}

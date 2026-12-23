@@ -1,0 +1,49 @@
+{
+  "id": "bed-adhesion-and-first-layer",
+  "title": "Bed Adhesion and First Layer",
+  "domain": "3d-printing",
+  "description": "First-layer squish, bed temperature, and surface cleanliness anchor the printed part so later layers do not lift.",
+  "role": "constraint",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "fdm",
+    "adhesion",
+    "first-layer"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "layer-height-and-nozzle-width"
+  ],
+  "composed_of": [],
+  "related": [
+    "overhang-and-support-bridging"
+  ],
+  "lesson": "## Anchoring the Base Against Lift\n\n**First-layer adhesion anchors a printed part to the build plate so shrinking upper layers cannot pull corners loose.** It combines three controls: vertical squish height, bed surface temperature, and surface cleanliness. Every tall part depends on this single bottom pass holding firm for hours.\n\nOn a 0.4 mm brass nozzle printing PLA at 205 deg C on a 60 deg C smooth PEI sheet, the first pass uses a 0.2 mm target slice thickness. Without firm contact across the base, cooling stresses from later passes tug upward on outer corners and break the print free.\n\n- **Squish:** slight downward pressure flattens the bottom bead against the PEI sheet to expand contact area.\n- **Bed temperature:** holding the sheet near 60 deg C keeps bottom PLA slightly pliable instead of snapping brittle.\n- **Cleanliness:** skin oil from fingerprints acts as a release film and kills grip immediately.\n\n## Diagnosing Peeling Corners on PEI\n\nUsing [[layer-height-and-nozzle-width]] (orifice width and vertical slice thickness), our first attempt starts a 0.2 mm bottom layer with a 0.4 mm nozzle. Suppose the nozzle actually rides 0.12 mm too high above the plate. Let `z_0` be the actual first-layer gap, `T_b` be the bed temperature, and `A` be the contact area of the bottom footprint.\n\nAt `z_0 = 0.32` mm on a 0.2 mm target, the bead barely touches the PEI sheet and stays round instead of flat. Predict what happens to the left corner when the fourth layer begins to cool. Even at `T_b = 60` deg C, the tiny contact strip breaks loose and curls upward into the nozzle path.\n\nLowering `z_0` to 0.20 mm restores proper squish, flattening each line into a tight ribbon with no visible gaps between passes. If the room drops cool or fingerprints remain on the sheet, one corner can still lift during a long print. Wiping the PEI sheet with isopropyl alcohol and confirming `T_b = 60` deg C keeps the full footprint `A` locked down.\n\nDropping `z_0` too far to 0.08 mm causes a different failure. The nozzle scrapes the plate, blocks plastic flow, and leaves translucent ripples with raised ridges along the bead edges. Fixing the gap back to 0.20 mm protects both the sheet and the nozzle tip.\n\n## Adhesion Window and Debug Trace\n\n**Reliable bed grip requires flat, gap-free lines at the target gap `z_0`, clean PEI, and a steady `T_b`.** A healthy first layer looks uniform and slightly satin on top, with neighboring beads fused smoothly together.\n\n| Symbol | Meaning | Value in example |\n| --- | --- | --- |\n| `z_0` | Actual nozzle-to-bed gap | 0.20 mm |\n| `T_b` | Build plate temperature | 60 deg C |\n| `A` | Bottom footprint contact area | Full base surface |\n\nIncreasing footprint area `A` on a narrow tall part with a brim strengthens grip without changing `z_0` or `T_b`. Dropping `T_b` from 60 deg C to 25 deg C on smooth PEI is a single-condition failure that causes sudden corner popping once shrinkage builds. Use the debug traces below to pinpoint the first bad setting before restarting a failed print.\n\n1. **Catch the round-bead lift.** A PLA box detaches after layer 5 on a 0.4 mm nozzle:\n   - Line 1: Target first layer height = 0.20 mm\n   - Line 2: Live Z probe offset places nozzle at `z_0 = 0.34` mm\n   - Line 3: Bed temperature `T_b = 60` deg C\n   - Line 4: Sheet wiped clean with isopropyl alcohol\n   Identify the first bad line and state the minimal adjustment to restore squish.\n\n2. **Spot the scraped-sheet defect.** The first pass makes a faint clicking sound and leaves clear streaks:\n   - Line 1: Target first layer height = 0.20 mm\n   - Line 2: Actual gap `z_0 = 0.06` mm\n   - Line 3: `T_b = 60` deg C\n   - Line 4: Neighboring lines overlap with rough raised edges\n   Explain why Line 2 triggers both Line 4 and the clicking sound, and give the minimal fix.\n\n3. **Find the silent detachment cause.** The first layer looks perfectly flat at the start, yet one corner lifts mid-print:\n   - Line 1: `z_0 = 0.20` mm, smooth uniform lines\n   - Line 2: `T_b = 30` deg C (bed heater disabled in slicer)\n   - Line 3: Clean PEI sheet, zero fingerprints\n   - Line 4: Tall narrow footprint `A = 200` mm^2\n   Name the violated condition on Line 2 and the single cheapest hardware-free fix before reprinting.\n\n> [!SOLUTION]\n> 1. **Line 2** is the bad line because `z_0 = 0.34` mm is 0.14 mm above the 0.20 mm target, leaving round beads with minimal contact. Lower the Z offset by 0.14 mm until adjacent lines fuse smoothly with zero gaps.\n> 2. **Line 2** (`z_0 = 0.06` mm) chokes the nozzle tip against the sheet, trapping plastic until pressure forces rough ridges upward (Line 4) and the drive gear skips with clicks. Raise the Z offset by 0.14 mm to reach 0.20 mm.\n> 3. **Line 2** drops the PEI sheet below PLA's glass transition cushion, letting cooling stresses peel the small base free. Re-enable the bed heater at `T_b = 60` deg C in the slicer; adding a brim can further expand `A` if needed.\n\n## References\n\n- Prusa Research (2024). *First Layer Issues (PrusaSlicer Documentation).* https://help.prusa3d.com/article/first-layer-issues_1804\n- Ellis, A. (2024). *Ellis' Print Tuning Guide: First Layer Squish.* https://ellis3dp.com/Print-Tuning-Guide/articles/first_layer_squish.html",
+  "plan": {
+    "terms": [
+      "z-offset",
+      "squish",
+      "bed temperature",
+      "warping"
+    ],
+    "prereqs_reused": {
+      "layer-height-and-nozzle-width": "orifice width and vertical slice thickness"
+    },
+    "step2_new_symbols": [
+      "z_0",
+      "T_b",
+      "A"
+    ],
+    "steps": [
+      "1. Anchoring the Base Against Lift -> plain overview of why the first layer holds the whole part down",
+      "2. Diagnosing Peeling Corners on PEI -> failure-driven trace using z_0, T_b, and base contact area A",
+      "3. Adhesion Window and Debug Trace -> formalize the first-layer check and run the debug-trace problem set"
+    ]
+  }
+}

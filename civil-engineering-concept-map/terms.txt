@@ -1,0 +1,5 @@
+bending-moment-and-shear-force
+column-buckling
+dead-and-live-load
+shallow-spread-footing
+simply-supported-beam

@@ -1,0 +1,43 @@
+{
+  "id": "kepler-third-law",
+  "title": "Kepler's Third Law",
+  "domain": "astronomy",
+  "description": "Relates an orbiting body's squared period directly to its cubed average orbital radius.",
+  "role": "constraint",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": true,
+  "status": "generated",
+  "tags": [
+    "foundational",
+    "astronomy"
+  ],
+  "lesson_tags": [
+    "interactive-quiz"
+  ],
+  "prerequisites": [],
+  "composed_of": [],
+  "related": [
+    "escape-velocity"
+  ],
+  "lesson": "## Balancing Orbital Size and Year Length\n\n**Kepler's Third Law states that the square of a planet's orbital period equals the cube of its average orbital radius around the Sun.** It lives in orbital mechanics and lets astronomers weigh stars or predict planet year lengths from size alone.\n\nPlanets closer to the Sun experience stronger gravity and travel a shorter path, so they finish each lap much faster. Moving outward stretches the path and weakens gravity simultaneously, making the period grow faster than the radius.\n\n- **Orbital period:** The time required for one complete lap around the Sun, measured in Earth years.\n- **Semi-major axis:** Half the longest diameter of the elliptical orbit, measured in astronomical units.\n- **Solar-unit shortcut:** Measuring in Earth years and AU sets the proportionality constant to 1.\n\n## Checking Mars Against Earth's Orbit\n\nLet P be orbital period in Earth years (yr) and a be semi-major axis in astronomical units (AU), where Earth has a = 1.0 AU and P = 1.0 yr. Check Earth first: P^2 = 1.0^2 = 1.0 and a^3 = 1.0^3 = 1.0.\n\nNow test an outer planet with semi-major axis a = 4.0 AU. Cube the radius first: a^3 = 4.0^3 = 64. Take the square root to get the orbital period: P = sqrt(64) = 8.0 yr.\n\nA common trap is forgetting to convert months into years or kilometers into AU. If you plug a = 4.0 AU and expect P in days without a conversion factor, P^2 = a^3 fails completely because the constant 1 only holds for years and AU around a 1-solar-mass star.\n\nIn solar units, the law reads P^2 = a^3. Doubling a planet's orbital radius multiplies a^3 by 8, so its period P grows by sqrt(8), about 2.83 times longer.\n\n| Symbol | Meaning | Value in example |\n| :--- | :--- | :--- |\n| P | Orbital period | 8.0 yr |\n| a | Semi-major axis | 4.0 AU |\n| AU | Earth-Sun average distance | 1.0 AU |\n\nIf the central star has a different mass M (in solar masses), the full Newtonian form becomes P^2 = a^3 / M. Using P^2 = a^3 around a 4-solar-mass star overestimates the orbital period by a factor of 2 because stronger gravity pulls planets faster.\n\n## Faded Steps on Orbital Periods\n\nComplete each faded step below in order before checking the solution box. Keep all periods in Earth years and all radii in AU.\n\n1. Partially faded: An asteroid orbits the Sun at a = 9.0 AU. Compute a^3 = 9.0^3 = 729. Take the square root: P = sqrt(___) = 27.0 yr.\n2. More faded: A comet has orbital period P = 64.0 yr around the Sun. Compute P^2 = ___ = 4096. Take the cube root: a = (4096)^(1/3) = ___ AU.\n3. Cold clone: A distant dwarf planet orbits the Sun at a = 16.0 AU. Find its orbital period P in Earth years.\n\n> [!SOLUTION]\n> 1. Missing value is 729. sqrt(729) = 27.0 yr.\n> 2. Missing values are 64.0^2 and 16.0 AU (since 16 * 16 * 16 = 4096).\n> 3. Compute a^3 = 16.0^3 = 4096. Take the square root: P = sqrt(4096) = 64.0 yr.\n\nKepler's Third Law ties orbital distance to orbital period through P^2 = a^3 in Earth years and AU around a Sun-like star. Explain back why doubling a planet's distance from the Sun more than doubles its year length.\n\n- Check that P is in Earth years and a is in AU before applying P^2 = a^3.\n- Check that you square P and cube a rather than swapping the exponents.\n- Check whether the central body's mass differs from 1 solar mass.\n\n## References\n\n- Fraknoi, A., Morrison, D., & Wolff, S. (2022). *Astronomy 2e*, Chapter 3, Section 3.1 The Laws of Planetary Motion. OpenStax. (reinterpreted with fresh numbers)\n- Carroll, B. W. & Ostlie, D. A. (2017). *An Introduction to Modern Astrophysics*, Chapter 2. (reinterpreted)",
+  "plan": {
+    "terms": [
+      "orbital period",
+      "semi-major axis",
+      "astronomical unit",
+      "harmonic law"
+    ],
+    "step2_new_symbols": [
+      "P",
+      "a",
+      "AU"
+    ],
+    "steps": [
+      "1. Balancing Orbital Size and Year Length -> plain overview linking orbit radius and period",
+      "2. Checking Mars Against Earth's Orbit -> compute P^2 and a^3 in years and AU",
+      "3. Harmonic Rule and Solar Mass Limit -> P^2 = a^3 table, unit requirement, and mass scaling",
+      "4. Faded Steps on Orbital Periods -> faded-steps problem chain and solution box"
+    ]
+  }
+}

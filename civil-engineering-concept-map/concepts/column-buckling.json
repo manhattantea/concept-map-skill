@@ -1,0 +1,49 @@
+{
+  "id": "column-buckling",
+  "title": "Column Buckling",
+  "domain": "civil-engineering",
+  "description": "Slender compression members lose stability and bow sideways before the material crushes under axial load.",
+  "role": "constraint",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "structures",
+    "columns",
+    "stability"
+  ],
+  "lesson_tags": [
+    "failure-driven",
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "dead-and-live-load"
+  ],
+  "composed_of": [],
+  "related": [
+    "shallow-spread-footing"
+  ],
+  "lesson": "## Sudden Sideways Bowing Under Compression\n\n**Column buckling occurs when a slender compression member suddenly bows sideways and loses stability before its material crushes.** Unlike gradual bending, buckling strikes abruptly once axial force reaches a critical threshold. Material strength alone never protects a tall, thin column from snapping sideways.\n\nIn our single-bay steel-and-concrete framing bay with a 3.6 m column height, every roof and floor gravity force squeezes the vertical steel post downward. Checking only crushing stress would miss a far more dangerous sideways failure.\n\n- **Axial load:** straight compressive force pushing directly down the centerline of the column.\n- **Slenderness:** ratio of unbraced column height to cross-section stiffness; tall, thin members are highly slender.\n- **Bracing:** adding a mid-height horizontal tie cuts effective buckling length in half and multiplies capacity sharply.\n- **Stiffness:** resistance to sideways bowing depends on cross-section shape and material stiffness rather than yield strength alone.\n\n## Comparing Crushing Against Euler Buckling\n\nUsing [[dead-and-live-load]] (permanent self-weight and movable occupancy forces), apply a factored axial load `P = 400` kN down a pinned-pinned steel column of unbraced length `L = 3.6` m. Let `E` be elastic modulus (200 GPa = `200e6` kN/m^2), `I` be the weak-axis moment of inertia, and `P_cr` be Euler's critical buckling load.\n\nPredict what happens when a column with `I = 8.0e-6` m^4 is checked only for yielding with area `A = 0.002` m^2 and yield stress 250 MPa. Yield capacity looks huge: `250000 * 0.002 = 500` kN, comfortably above the 400 kN load.\n\nNow compute Euler's critical load `P_cr = pi^2 * E * I / L^2`. With `pi^2` near 9.87, `E * I = 200e6 * 8.0e-6 = 1600` kN*m^2, and `L^2 = 12.96` m^2, we get `P_cr = 9.87 * 1600 / 12.96 = 1218` kN. That column safely clears 400 kN.\n\nNow push the unbraced length to `L = 7.2` m (doubling height) without adding mid-height bracing. Dividing by `L^2 = 51.84` m^2 drops `P_cr` to `9.87 * 1600 / 51.84 = 305` kN. Even though crushing strength is still 500 kN, the slender column buckles suddenly at 305 kN under the 400 kN load.\n\n## Length-Squared Stability Rule and Counterexamples\n\n**Euler critical buckling load rises linearly with stiffness `E * I` and falls inversely with `L^2`.** Because length sits squared in the denominator, bracing a column at mid-height multiplies its buckling capacity by four.\n\n| Symbol | Meaning | Value in example |\n| --- | --- | --- |\n| `E` | Elastic modulus of steel | 200 GPa |\n| `I` | Weak-axis moment of inertia | `8.0e-6` m^4 |\n| `P_cr` | Critical buckling load | 1218 kN |\n\nSwapping to a higher-grade steel raises yield stress for crushing yet leaves `E` virtually unchanged, doing zero to stop elastic buckling. Test those counterintuitive limits below.\n\n1. **Break the stronger-steel claim:** \"Replacing standard steel (yield 250 MPa) with high-strength steel (yield 500 MPa) of the exact same shape doubles a slender column's Euler buckling load.\" Disprove this claim using `P_cr = pi^2 * E * I / L^2` and state which property actually doubles.\n\n2. **Break the linear-height claim:** \"Doubling a pinned column's unbraced height cuts its buckling capacity in half.\" Give the exact ratio comparing `L = 3.6` m against `L = 7.2` m using `I = 8.0e-6` m^4 and `E = 200` GPa.\n\n3. **Construct from spec:** Starting from our `L = 7.2` m column (`P_cr = 305` kN), propose the single cheapest bracing change that raises `P_cr` above 1000 kN without changing steel cross-section or material, and calculate the new `P_cr`.\n\n> [!SOLUTION]\n> 1. Elastic modulus `E` stays about 200 GPa for both standard and high-strength steel. Yield stress does not appear in `P_cr = pi^2 * E * I / L^2`, so Euler buckling load remains 305 kN at `L = 7.2` m; only crushing capacity doubles (500 kN to 1000 kN).\n> 2. At `L = 3.6` m, `P_cr = 1218` kN. At `L = 7.2` m, `P_cr = 305` kN. The ratio is `305 / 1218 = 0.25` (one quarter, not one half) because `L` is squared in the denominator.\n> 3. Add a single horizontal lateral brace at mid-height (3.6 m) about the weak axis. That halves effective length from 7.2 m to 3.6 m, raising `P_cr` by a factor of four to 1218 kN (`> 1000` kN).\n\n## References\n\n- Hibbeler, R. C. (2020). *Mechanics of Materials*, 11th ed., Chapter 13. (reinterpreted, not copied verbatim)\n- Gere, J. M. & Goodno, B. J. (2018). *Mechanics of Materials*, 9th ed., Chapter 11.",
+  "plan": {
+    "terms": [
+      "axial load",
+      "buckling",
+      "flexural rigidity",
+      "critical load"
+    ],
+    "prereqs_reused": {
+      "dead-and-live-load": "permanent self-weight and movable occupancy forces"
+    },
+    "step2_new_symbols": [
+      "P_cr",
+      "E",
+      "I"
+    ],
+    "steps": [
+      "1. Sudden Sideways Bowing Under Compression -> plain overview of column buckling on slender members",
+      "2. Comparing Crushing Against Euler Buckling -> failure-driven trace using P_cr, E, and I on a 3.6 m column",
+      "3. Length-Squared Stability Rule and Counterexamples -> formalize P_cr and run counterexample problems"
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+{
+	"problem_style": "drill-set",
+	"notation": {
+		"interval": "[a, b] with n equal subintervals of width dx = (b - a) / n",
+		"antiderivative": "F(x) denotes an antiderivative of f(x), so F'(x) = f(x)",
+		"constant_of_integration": "+ C for general antiderivatives",
+		"definite_integral": "integral from a to b of f(x) dx"
+	},
+	"units": "Keep velocity in m/s, time in s, and area/distance in matching units (e.g., meters)."
+}

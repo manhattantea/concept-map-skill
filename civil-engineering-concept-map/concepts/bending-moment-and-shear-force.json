@@ -1,0 +1,48 @@
+{
+  "id": "bending-moment-and-shear-force",
+  "title": "Bending Moment and Shear Force",
+  "domain": "civil-engineering",
+  "description": "Internal shear force resists transverse sliding across a cut, while bending moment resists curving under applied loads.",
+  "role": "property",
+  "depth_tier": "primer",
+  "in_scope": true,
+  "foundational": false,
+  "status": "generated",
+  "tags": [
+    "structures",
+    "mechanics",
+    "internal-forces"
+  ],
+  "lesson_tags": [
+    "interactive-quiz"
+  ],
+  "prerequisites": [
+    "dead-and-live-load"
+  ],
+  "composed_of": [],
+  "related": [
+    "simply-supported-beam"
+  ],
+  "lesson": "## Slicing a Member to Expose Forces\n\n**Shear force resists transverse sliding across an imaginary cut inside a member, while bending moment resists curving.** Whenever vertical loads press down on a horizontal framing member, internal material fibers must transfer both vertical force and rotational turning effect toward the end supports. Engineers find those hidden forces by cutting the member conceptually and enforcing balance on one side.\n\nConsider our single-bay steel-and-concrete framing bay with a 6.0 m span carrying gravity loads. Imagine sawing straight through the member at a chosen distance from the left support and drawing the arrows required to keep the left half perfectly still.\n\n- **Shear force:** vertical internal force parallel to the cut face that stops the left and right halves from sliding past each other.\n- **Bending moment:** internal turning couple that stops the cut face from opening up and curling downward.\n- **Balance check:** both the sum of vertical forces and the sum of turning effects on the cut half must equal zero.\n\n## Evaluating One Cut at Midspan\n\nUsing [[dead-and-live-load]] (permanent self-weight and movable occupancy forces), apply a total uniform factored load of 16.0 kN/m across the 6.0 m span. Total downward load equals `16.0 * 6.0 = 96.0` kN, so by symmetry each end support pushes upward with 48.0 kN. Let `x` be distance from the left support, `V` be internal shear force, and `M` be internal bending moment.\n\nMake an imaginary cut at `x = 1.5` m from the left support. The upward support pushes with 48.0 kN while the downward load over 1.5 m equals `16.0 * 1.5 = 24.0` kN. Vertical balance gives internal shear `V = 48.0 - 24.0 = 24.0` kN.\n\nMoment balance about the cut sets the upward support's lever arm (1.5 m) against the downward load centered at half that distance (0.75 m). Therefore `M = 48.0 * 1.5 - 24.0 * 0.75 = 72.0 - 18.0 = 54.0` kN*m. At midspan (`x = 3.0` m), shear drops to `V = 48.0 - 48.0 = 0.0` kN while moment peaks at `M = 48.0 * 3.0 - 48.0 * 1.5 = 72.0` kN*m.\n\n## Internal Force Rules and Counterexamples\n\n**Internal shear force equals the net transverse force to the left of the cut, and bending moment peaks where shear crosses zero.** For a uniform load across span `L`, shear varies as a straight line while bending moment traces a smooth downward-opening parabola.\n\n| Symbol | Meaning | Value in example |\n| --- | --- | --- |\n| `x` | Distance from left support | 1.5 m |\n| `V` | Internal shear force at cut | 24.0 kN |\n| `M` | Internal bending moment at cut | 54.0 kN*m |\n\nMoving the cut to `x = 4.5` m flips the sign of shear to `V = -24.0` kN while keeping `M = 54.0` kN*m symmetric. Knowing that maximum moment occurs where `V = 0` lets designers target the exact critical cross-section. Test where naive assumptions break below.\n\n1. **Break the over-broad claim:** \"Maximum bending moment and maximum shear force always happen at the same cross-section.\" Use the 6.0 m framing bay (`w = 16.0` kN/m) as a concrete counterexample showing `V` and `M` at both the left support (`x = 0`) and midspan (`x = 3.0` m).\n\n2. **Break the zero-shear claim:** \"If internal shear force equals zero at a cut, the bending moment at that cut must also be zero.\" Provide a concrete counterexample from this lesson and state the missing condition.\n\n3. **Construct from spec:** On a 4.0 m symmetric span with a single central downward point load `P`, pick `P` (kN) so that internal shear force on the left half is strictly between 15 kN and 25 kN, and compute the exact bending moment at midspan (`M = P * L / 4`).\n\n> [!SOLUTION]\n> 1. At `x = 0`, shear hits its maximum magnitude `V = 48.0` kN while bending moment equals `M = 0.0` kN*m. At midspan (`x = 3.0` m), shear equals `V = 0.0` kN while bending moment hits its maximum `M = 72.0` kN*m. Maximum shear and maximum moment occur at opposite locations on this symmetric span.\n> 2. At `x = 3.0` m in the 6.0 m bay, `V = 0.0` kN yet `M = 72.0` kN*m. Zero shear actually signals a local *extremum* (peak or valley) of bending moment because `V = dM / dx`, not zero moment.\n> 3. Pick `P = 40.0` kN on `L = 4.0` m. Each support carries 20.0 kN, so left-half shear equals `V = 20.0` kN (strictly between 15 kN and 25 kN). Midspan bending moment is `M = 40.0 * 4.0 / 4 = 40.0` kN*m.\n\n## References\n\n- Hibbeler, R. C. (2020). *Mechanics of Materials*, 11th ed., Chapter 6. (reinterpreted, not copied verbatim)\n- OpenStax (2022). *Engineering Mechanics: Statics*, Internal Forces in Structural Members.",
+  "plan": {
+    "terms": [
+      "internal cut",
+      "shear force",
+      "bending moment",
+      "sign convention"
+    ],
+    "prereqs_reused": {
+      "dead-and-live-load": "permanent self-weight and movable occupancy forces"
+    },
+    "step2_new_symbols": [
+      "V",
+      "M",
+      "x"
+    ],
+    "steps": [
+      "1. Slicing a Member to Expose Forces -> plain overview of internal shear force and bending moment",
+      "2. Evaluating One Cut at Midspan -> work through V and M at position x using dead and live load",
+      "3. Internal Force Rules and Counterexamples -> formalize equilibrium checks and run counterexample problems"
+    ]
+  }
+}
