@@ -2,8 +2,9 @@
 # <~>
 # Non-executed Python pseudocode specification of the concept-map teaching process.
 # Defines the core components, 4 dynamic pedagogical variants across domains and
-# effort levels, the fillable lesson template structure, and the success invariants
-# that must hold for a generated lesson to teach without leaps or prompt leaks.
+# effort levels, the sibling <slug>.teach.py fillable structure with mandatory
+# <~> reasoning blocks, and the success invariants that must hold for a lesson
+# to teach without leaps, orphan terms, or prompt leaks.
 # <~>
 
 from dataclasses import dataclass, field
@@ -218,18 +219,20 @@ def build_boundary_tradeoff_synthesis(plan: PreFlightPlan) -> LessonDocument:
 
 
 # <~>
-# Post-generation verification contract. Every generated lesson must pass all
-# 7 checks below; any failure is a concrete reasoning-chain or template defect.
+# Post-generation verification contract. Every generated lesson and its sibling
+# <slug>.teach.py file must pass all 10 checks below; any failure is a concrete
+# reasoning-chain or template defect.
 # <~>
 def verify_teaching_invariants(doc: LessonDocument) -> list[str]:
     failures = []
 
-    # 1. Define-before-use and zero orphan terms
+    # 1. Closed-world define-before-use (including glosses and Transfer/Self-Check prompts)
     for entry in doc.plan.term_ledger:
         # check entry.term is glossed in plain words on its first appearance in doc.sections
-        # check entry.processed_in_steps is non-empty (no term defined and then abandoned)
+        # check entry.plain_gloss uses only everyday words or terms in allowed_prior_terms (no circular or ungrounded glosses like defining molarity via undefined "mole")
+        # check entry.processed_in_steps cites a concrete numeric, code, or state step in Work or Generalize (no orphan terms defined and abandoned)
         pass
-    # scan all sections for technical terms outside allowed_prior_terms that lack a term_ledger gloss
+    # scan all sections, Transfer tasks, and Self-Check bullets for technical terms outside allowed_prior_terms + term_ledger
 
     # 2. Zero meta-jargon leaks in reader-facing prose
     banned_meta_tokens = [
@@ -238,8 +241,6 @@ def verify_teaching_invariants(doc: LessonDocument) -> list[str]:
         "Bianshi",
         "pudian",
         "yiti duojie",
-        "Orient",
-        "Generalize",
         "Stage 1",
         "Why needed:",
     ]
@@ -250,24 +251,28 @@ def verify_teaching_invariants(doc: LessonDocument) -> list[str]:
     # 3. Concrete-before-symbol and earned formulas
     for section in doc.sections:
         # verify every display equation is preceded by a concrete worked bridge from shared_example
-        # verify every multi-variable formula has a Symbol | Meaning | Value table
+        # verify every multi-variable formula has a Symbol | Meaning | Value in example table
         pass
 
-    # 4. Single-axis progression and zero unshown leaps
+    # 4. Single-axis progression, consistency, and zero unshown leaps
     # verify consecutive worked steps mutate one variable at a time with exact intermediate values
-    # verify arithmetic, unit conversions, and state transitions are factually correct
+    # verify arithmetic, unit conversions, and state transitions are factually correct and never contradict Generalize inequalities (e.g., rho = 1.0 vs rho < 1)
 
-    # 5. Self-contained sections and screen-reading ergonomics
+    # 5. Self-contained sections, no self-repair prose, and screen-reading ergonomics
     for section in doc.sections:
         # verify heading is <= 8 words with no colon or dash double titles
         # verify first paragraph opens independently (no "Now continue..." or mid-example hand-off)
-        # verify every paragraph is <= 75 words and contains zero em dashes or en dashes
+        # verify zero inline thinking-out-loud self-corrections (e.g., "...fixed? No, that multiplies...")
+        # verify zero standalone bold-only pseudo-headings (e.g., "**Self-Check Rubric:**")
+        # verify every paragraph is <= 75 words and contains zero em dashes or en dashes (including inside tables and references)
         pass
 
-    # 6. Can-do closure and retention hook
+    # 6. Can-do closure, answerable tasks, and no-spoiler prompts
     for target in doc.plan.can_do_targets:
         # verify target is demonstrated in Work and exercised in Transfer
         pass
+    # verify every Debug/Invert task includes all state required to solve it (e.g., valid COMMIT record when contrasting uncommitted rows)
+    # verify Transfer tasks never print inline answers or spoilers (no "(you should reach 13)" or "Spot the error: they counted...")
     # verify closing_recap is full-sentence prose without A -> B -> C arrow chains
     # verify self_check_rubric has 3 checkable parts (definition+disqualifier, unseen trace, ablation/check)
 
@@ -277,4 +282,49 @@ def verify_teaching_invariants(doc: LessonDocument) -> list[str]:
     # if variant is BOUNDARY_TRADEOFF_SYNTHESIS -> require explicit 2-strategy crossover rule
     # if variant is PROCEDURAL_TRACE -> require step-by-step state trace + silent wrong-but-plausible trap
 
+    # 8. Mandatory <~> reasoning blocks in sibling <slug>.teach.py
+    # require top-level <~> block explaining variant choice, target misconception, shared example, and term-processing plan
+    # require per-section <~> block above every section explaining what will be taught, which terms get processed, and what invariant is verified
+    # strip all <~> blocks completely from reader-facing lesson Markdown inside <slug>.json
+
     return failures
+
+
+# ==============================================================================
+# SIBLING FILE FORMAT: concepts/<slug>.teach.py (or syntheses/<slug>.teach.py)
+# ==============================================================================
+# Every populated <slug>.json card is paired with a sibling <slug>.teach.py file.
+# Subagents fill out this lightweight pseudocode structure FIRST so reviewers can
+# inspect their <~> reasoning chain, term processing, and invariant checks directly.
+#
+# Example skeleton to fill out per card:
+#
+# # <~>
+# # Concept: <title> | Variant: <ATOMIC_PRIMER|PROCEDURAL_TRACE|FAILURE_DRIVEN_DESIGN|BOUNDARY_TRADEOFF_SYNTHESIS> | Effort: <PRIMER|WORKING|COMPREHENSIVE>
+# # Why this variant: <1-2 sentences justifying variant choice for this card>
+# # Shared example: <concrete domain values, native surface, explicit step_unit>
+# # Target misconception (if any): <wrong model to refute causally>
+# # Term ledger (must be glossed AND processed): <term -> plain gloss -> exact Work/Generalize step where used>
+# # <~>
+#
+# def section_1_<slug>():
+#     # <~>
+#     # What I will explain: <plain goal of Section 1, stopping cleanly before worked trace on 3-5 section cards>
+#     # Terms introduced & glossed here: <list>
+#     # <~>
+#     # heading: "<concept-specific heading <= 8 words>"
+#     # step 1: ...
+#     # step 2: ...
+#     pass
+#
+# def section_2_<slug>():
+#     # <~>
+#     # What I will explain: <worked trace or attempt -> break -> minimal patch on the shared example>
+#     # Terms processed here: <exact term -> exact step>
+#     # Edge traps & invariant checked: <degenerate, boundary, silent wrong-but-plausible>
+#     # <~>
+#     # heading: "<concept-specific heading <= 8 words>"
+#     # step 1: ...
+#     pass
+#
+# ... (repeat for remaining sections matching the chosen variant)

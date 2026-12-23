@@ -116,6 +116,7 @@ ISSUE_RULES: list[tuple[str, str, re.Pattern[str]]] = [
         ("banned-term", "terms", r"banned higher-layer term"),
         ("undefined-term", "terms", r"undefined term"),
         ("prose-slop", "prose", r"slop phrase"),
+        ("meta-jargon-leak", "prose", r"internal authoring jargon"),
         ("dash-punctuation", "prose", r"disallowed em/en dash"),
         ("long-paragraph", "prose", r"prose paragraph exceeds"),
         ("backtick-noise", "prose", r"excessive backticks around plain numbers"),
@@ -178,6 +179,7 @@ RULE_HINTS: dict[str, str] = {
     "banned-term": "A higher-layer or dependent map term appeared on a lower-layer card; remove it and use neutral everyday examples instead.",
     "undefined-term": "A same/lower-layer map term outside the prerequisite closure appeared without an explicit gloss; gloss it ('term (plain meaning)'), add it to prerequisites, or avoid it.",
     "prose-slop": "Prose used filler phrases; open on the concrete point and state claims plainly.",
+    "meta-jargon-leak": "Remove internal authoring jargon ('running cast', 'native practitioner surface', 'Bianshi', 'pudian', 'yiti duojie', '<~>') from reader-facing prose.",
     "dash-punctuation": "Replace em/en dashes with periods, commas, colons, or parentheses.",
     "long-paragraph": "Split dense paragraphs (>75 words) into 1-to-3-sentence chunks (one idea per paragraph, line break after '.') or a bulleted list.",
     "backtick-noise": "Remove inline backticks around ordinary prose numbers/units (e.g. 8, 50 GB, 1%); reserve backticks for code identifiers, hex addresses, literals, and expressions.",
@@ -394,16 +396,87 @@ def strip_code_fences(text: str) -> str:
 
 def ordered_card(data: dict[str, Any], field_order: list[str]) -> dict[str, Any]:
     out: dict[str, Any] = {k: data[k] for k in field_order if k in data}
+    if data.get("plan"):
+        out["plan"] = data["plan"]
     if data.get("widgets"):
         out["widgets"] = data["widgets"]
     for k, v in data.items():
-        if k not in out and k != "widgets":
+        if k not in out and k not in ("plan", "widgets"):
             out[k] = v
     return out
 
 
 def dump_json(data: dict[str, Any]) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def teaching_variant_for(card: dict[str, Any]) -> str:
+    """Map card metadata to one of the 4 dynamic variants in references/teaching-template.py."""
+    ltags = set(card.get("lesson_tags") or [])
+    role = str(card.get("role") or "primitive")
+    tier = str(card.get("depth_tier") or "primer")
+    if "failure-driven" in ltags:
+        return "FAILURE_DRIVEN_DESIGN"
+    if role in ("constraint", "property") or "comparison" in ltags:
+        return "BOUNDARY_TRADEOFF_SYNTHESIS"
+    if role == "primitive" and tier == "primer":
+        return "ATOMIC_PRIMER"
+    if role in ("operation", "representation"):
+        return "PROCEDURAL_TRACE"
+    if role == "composite":
+        return "FAILURE_DRIVEN_DESIGN"
+    return "ATOMIC_PRIMER" if card.get("foundational") else "PROCEDURAL_TRACE"
+
+
+def parse_plan_input(raw_text: str) -> dict[str, list[str]]:
+    """Parse a .plan.json or plain-text .plan.txt into a clean multiline JSON object."""
+    text = raw_text.strip()
+    if not text:
+        return {}
+    if text.startswith("{"):
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            out: dict[str, list[str]] = {}
+            for key in ("terms", "prereqs_reused", "avoid", "steps"):
+                val = parsed.get(key)
+                if isinstance(val, list):
+                    out[key] = [str(x).strip() for x in val if str(x).strip()]
+                elif isinstance(val, str) and val.strip():
+                    out[key] = [val.strip()]
+            return out
+    terms: list[str] = []
+    prereqs: list[str] = []
+    avoid: list[str] = []
+    steps: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        low = line.lower()
+        if low.startswith("terms:"):
+            val = line.split(":", 1)[1].strip()
+            if val.lower() not in ("", "none", "(none)"):
+                terms.extend(x.strip() for x in val.split(",") if x.strip())
+        elif low.startswith("prereqs_reused:") or low.startswith("prereqs:"):
+            val = line.split(":", 1)[1].strip()
+            if val.lower() not in ("", "none", "(none)"):
+                prereqs.extend(x.strip() for x in val.split(",") if x.strip())
+        elif low.startswith("avoid:"):
+            val = line.split(":", 1)[1].strip()
+            if val.lower() not in ("", "none", "(none)"):
+                avoid.extend(x.strip() for x in val.split(",") if x.strip())
+        else:
+            steps.append(line)
+    out = {}
+    if terms:
+        out["terms"] = terms
+    if prereqs:
+        out["prereqs_reused"] = prereqs
+    if avoid:
+        out["avoid"] = avoid
+    if steps:
+        out["steps"] = steps
+    return out
 
 
 def parse_csv(val: str | list[str] | None) -> list[str]:

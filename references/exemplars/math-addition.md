@@ -8,7 +8,7 @@ Addition works on **one kind of quantity** at a time, and its output keeps that 
 
 Because a valid output keeps the same type as its inputs, any sum can feed straight into the next addition. One two-input rule therefore scales to three, ten, or ten thousand terms. Signed amounts work the same way: a loss or debt is written as a negative scalar so gains and losses combine under one rule.
 
-To trace every step cleanly without extra domain clutter, carry one **minimal running cast** of whole-number ledger changes across this card: start at 12 tokens, then combine +7, -5, and +4.
+To trace every step cleanly without extra domain clutter, carry one concrete set of whole-number ledger changes across this card: start at 12 tokens, then combine +7, -5, and +4.
 
 ## Working Through a Sum by Hand
 
@@ -25,7 +25,7 @@ Adding left to right gives exact intermediate totals at every step:
 
 **Second common mistake (misaligned place values):** When adding multi-digit integers such as 18 and 205 by hand, lining up the left edges (1 over 2, 8 over 0) corrupts the result. Place-value addition matches powers of ten: ones with ones (`8 + 5 = 13`, write 3 and carry 1 ten), tens with tens (`1 + 0 + 1 = 2`), and hundreds with hundreds (`0 + 2 = 2`), yielding 223.
 
-Regrouping our running cast verifies the answer independently: combine the net change first (`7 + (-5) = 2`, then `2 + 4 = 6`), and add it to the opening count (`12 + 6 = 18`).
+Regrouping the same ledger changes verifies the answer independently: combine the net change first (`7 + (-5) = 2`, then `2 + 4 = 6`), and add it to the opening count (`12 + 6 = 18`).
 
 Two quick boundary checks confirm how zero behaves: adding 0 leaves 18 untouched (`18 + 0 = 18`), and adding -18 cancels the entire balance back to zero (`18 + (-18) = 0`).
 

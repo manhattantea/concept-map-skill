@@ -217,6 +217,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_wr.add_argument("card_id", help="Target card id")
     p_wr.add_argument("--lesson-file", help="Path to Markdown lesson file")
     p_wr.add_argument(
+        "--plan-file",
+        help="Optional path to plain-text teaching plan stored directly in the card JSON 'plan' field",
+    )
+    p_wr.add_argument(
         "--stdin", action="store_true", help="Read Markdown lesson from stdin"
     )
     p_wr.add_argument(

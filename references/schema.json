@@ -32,7 +32,7 @@
 		"related",
 		"lesson"
 	],
-	"optional_card_fields": ["widgets"],
+	"optional_card_fields": ["plan", "widgets"],
 	"card_fields": {
 		"id": {
 			"type": "string",

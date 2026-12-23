@@ -42,16 +42,37 @@ def validate_single_card(
 
     req_order: list[str] = schema["card_field_order"]
     keys = list(card.keys())
-    expected_keys = req_order + (["widgets"] if "widgets" in keys else [])
+    expected_keys = req_order + [k for k in ("plan", "widgets") if k in keys]
     if keys != expected_keys:
         missing = [k for k in req_order if k not in card]
-        extra = [k for k in keys if k not in req_order and k != "widgets"]
+        extra = [k for k in keys if k not in req_order and k not in ("plan", "widgets")]
         if missing or extra:
             errors.append(
                 f"{rel_path}: schema keys mismatch (missing={missing}, extra={extra})"
             )
         else:
             errors.append(f"{rel_path}: keys are out of canonical schema order")
+    if "plan" in card:
+        pv = card["plan"]
+        if isinstance(pv, str):
+            if not pv.strip():
+                errors.append(
+                    f"{rel_path}: optional 'plan' field must be a non-empty string or object"
+                )
+        elif isinstance(pv, dict):
+            if not pv or not all(
+                isinstance(k, str)
+                and isinstance(v, list)
+                and all(isinstance(item, str) for item in v)
+                for k, v in pv.items()
+            ):
+                errors.append(
+                    f"{rel_path}: optional 'plan' object must map string keys to lists of strings"
+                )
+        else:
+            errors.append(
+                f"{rel_path}: optional 'plan' field must be a non-empty string or object"
+            )
 
     cid = card.get("id")
     if not isinstance(cid, str) or cid != stem:

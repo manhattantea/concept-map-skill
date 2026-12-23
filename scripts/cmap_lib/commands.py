@@ -30,9 +30,11 @@ from .core import (
     normalize_heading,
     ordered_card,
     parse_csv,
+    parse_plan_input,
     rule_counts,
     split_strict,
     strip_code_fences,
+    teaching_variant_for,
 )
 from .graph import compute_layers, prerequisite_closure, topo_order
 from .layout import (
@@ -497,6 +499,8 @@ def archive_card(
         "rule_counts": rule_counts(list(errors) + list(warnings)),
         "lesson": card.get("lesson", ""),
     }
+    if card.get("plan"):
+        payload["plan"] = card["plan"]
     if card.get("widgets"):
         payload["widgets"] = card["widgets"]
     if not dry_run:
@@ -538,9 +542,9 @@ def _format_prior_attempt(arch: dict[str, Any]) -> list[str]:
 
 ROLE_MICRO_SNIPPETS: dict[str, str] = {
     "primitive": (
-        "Anti-pattern: inventing a fake failure arc or abstract analogies for an atomic object. "
-        "Gold: show the literal native value (bits/bytes/number/token), trace 2-3 boundary/representation cases, "
-        "separate convention from necessity if applicable, and apply it cleanly in two fresh contexts."
+        "Anti-pattern: lexical policing ('not X, not Y' disclaimers), domain-hopping across 5+ examples, or leaking higher-layer algorithms into a root card. "
+        "Gold: give a 1-sentence positive definition first, show the literal native value or a compact 5-10 line language-agnostic interface/loop (for boundary/interface primitives), "
+        "mutate one axis at a time on ONE shared example so each boundary violation triggers a concrete bug (not naming advice), and verify with a fresh Debug or Construct-from-spec check."
     ),
     "operation": (
         "Anti-pattern: describing the operation in prose without exact intermediate states. "
@@ -559,7 +563,7 @@ ROLE_MICRO_SNIPPETS: dict[str, str] = {
     ),
     "constraint": (
         "Anti-pattern: asserting a rule 'by faith' without showing what breaks if violated. "
-        "Gold: feed a concrete violating input on the running cast, show the exact corruption or wrong output, enforce the minimal check, "
+        "Gold: feed a concrete violating input on the shared example, show the exact corruption or wrong output, enforce the minimal check, "
         "and note the observable diagnostic symptom in the wild."
     ),
     "composite": (
@@ -760,9 +764,9 @@ def format_context_lines(payload: dict[str, Any]) -> list[str]:
     t = payload["target"]
     is_fd = bool(t.get("failure_driven"))
     arc_line = (
-        "  arc (failure-driven): self-contained Orient (plain definition + where it lives + grounded real-scale constraint + native practitioner surface with explicit step unit & replicable action + local ingredients + minimal running cast; stop before worked attempts) -> standalone Work (1-2 complete sections: reasonable first attempt -> real-scale failure -> minimal patch -> prose why-needed; never open as a mid-example continuation) -> Generalize (formal rules + boundary case) -> Transfer & Retention (2 fresh contexts + non-case + full-sentence causal recap + explain-back; no arrow chains) -> ## References"
+        "  arc (failure-driven): High-level overview (plain definition, 2-3 moving parts, zero symbol soup, shared example; stop before worked attempts) -> Gradual Work (1-2 standalone sections: reasonable attempt -> real-scale failure -> minimal patch -> why each piece exists) -> Generalize (formal rule, symbol table, boundary flip) -> Transfer (2 unspoiled checks + non-case + recap + 3 self-checks) -> ## References"
         if is_fd
-        else "  arc: self-contained Orient (plain definition + where it lives + grounded constraint + native practitioner surface with explicit step unit & replicable action + local ingredients + minimal running cast) -> standalone Work (complete worked trace on the running cast + 2-3 flagged mistakes/edge cases in prose) -> Generalize (formal rules + contrasting case) -> Transfer & Retention (2 fresh contexts + non-case + full-sentence causal recap + explain-back; no arrow chains) -> ## References"
+        else "  arc: High-level overview (plain definition, 2-3 moving parts, zero symbol soup, shared example) -> Gradual Work (complete worked trace introducing 2-3 numbers/symbols at a time + 2-3 mistakes/edge cases) -> Generalize (formal rule, symbol table, boundary flip) -> Transfer (2 unspoiled checks + non-case + recap + 3 self-checks) -> ## References"
     )
     lines = [
         f"TARGET [{t['kind']}, L{t['layer']}]: {t['id']} — {t['title']}",
@@ -924,32 +928,26 @@ def cmd_brief(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         return 0
 
     work_rule = (
-        "- SELF-CONTAINED SECTIONS & FAILURE-DRIVEN Work: stop Orient after declaring the native surface, ingredients, and running cast (no half-started worked example or cliffhanger hand-off). Every ## section must open on its own feet (never 'Now insert the remaining...' or 'Continuing from above...'). Inside 1-2 standalone Work sections, run the complete arc: reasonable first attempt working on a small case -> push under real pressure until it breaks causally -> apply the smallest repair -> state naturally in prose why each piece exists and what breaks without it. Never use 'Stage N' headings, repeated '*Why needed:*' labels, or bulleted '**Term** — ...' dumps."
+        "- SELF-CONTAINED SECTIONS & FAILURE-DRIVEN Work: stop Section 1 after declaring the concrete domain surface, ingredients, and shared example (no half-started worked example or cliffhanger hand-off). Every ## section must open on its own feet (never 'Now insert the remaining...' or 'Continuing from above...'). Inside 1-2 standalone Work sections, run the complete arc: reasonable first attempt working on a small case -> push under real pressure until it breaks causally -> apply the smallest repair -> state naturally in prose why each piece exists and what breaks without it. Never use 'Stage N' headings, repeated '*Why needed:*' labels, or bulleted '**Term** — ...' dumps."
         if is_fd
-        else "- SELF-CONTAINED SECTIONS & Work: stop Orient after declaring the native surface, ingredients, and running cast. Every ## section must open on its own feet (never as a continuation of the previous section). Work walks through one complete worked trace on the running cast in flowing prose with exact intermediate values and 2-3 realistic mistakes or edge cases, flagged and repaired immediately."
+        else "- SELF-CONTAINED SECTIONS & Work: stop Section 1 after declaring the concrete domain surface, ingredients, and shared example. Every ## section must open on its own feet (never as a continuation of the previous section). Work walks through one complete worked trace on the shared example in flowing prose with exact intermediate values and 2-3 realistic mistakes or edge cases, flagged and repaired immediately."
     )
+    variant_name = teaching_variant_for(t)
     role_snippet = ROLE_MICRO_SNIPPETS.get(str(t.get("role")), "")
     tier_hint = DEPTH_SCAFFOLDING_HINTS.get(str(t.get("depth_tier")), "")
     rules_block = [
         "WRITING RULES (do not load SKILL.md or /personal-prose):",
-        f"- DYNAMIC APPLICABILITY & SCAFFOLDING ({t['role']}/{t['depth_tier']}, foundational={t['foundational']}): {tier_hint} Apply only techniques that genuinely fit this concept; never force artificial reverse-engineering, construction, or convention splits on low-effort atomic primitives.",
+        f"- MULTILINE IN-JSON PLAN (`<slug>.plan.txt`, variant `{variant_name}`): first write a compact plain-text plan to `<slug>.plan.txt` (auto-parsed into a multiline JSON object in `'plan'`, NO Python files) with 4 parts: `terms:` (minimal active terms), `prereqs_reused:` (prerequisite ids reused, or `none`), `avoid:` (3-6 banned/off-closure words mapped to safe plain replacements, e.g. `function -> routine, state -> position, return -> output`), and 4 numbered lines naming your ACTUAL `##` headings (`1. <Heading <=8w> -> <single goal>`). Checking `avoid:` and real headings upfront prevents term and heading lint errors.",
+        "- HUMAN WORKING-MEMORY BUDGET & GRADUAL FLOW: a reader holds only 3-5 active items at once. Section 1 MUST be a calm high-level overview (plain definition, why it matters, 2-3 moving parts in everyday English, ZERO symbol soup or parameter dumps). Introduce at most 2-3 new symbols/mechanics per later section, and add a brief 4-8 word plain-English refresher whenever reusing a prerequisite.",
+        "- ZERO META-JARGON & ZERO ORPHANS: never write internal jargon ('running cast', 'native practitioner surface', 'Bianshi', 'pudian', 'yiti duojie', '<~>') in prose. Every defined term must be processed in at least one concrete step; never print inline answers inside Transfer prompts; never leave thinking-out-loud corrections ('...? No, ...').",
+        f"- DYNAMIC APPLICABILITY & SCAFFOLDING ({t['role']}/{t['depth_tier']}, foundational={t['foundational']}): {tier_hint} Apply only techniques that genuinely fit; never force fake failures onto atomic primitives.",
         *([f"- ROLE PATTERN ({t['role']}): {role_snippet}"] if role_snippet else []),
-        "- Start directly at Section 1 '## <Heading>'; end with '## References' (verified primary-source URLs displayed visibly, canonical textbook chapters such as 'Author (Year). *Book Title*, Ch. X, Sec. Y' whose teaching you reinterpret without copying verbatim, or neutral lookup keywords).",
-        "- SITUATED DEFINITION-FIRST & NATIVE SURFACE: sentence 1 gives a plain-language definition naming what the concept is, where it lives in real systems/domains, and what it answers. Ground any scale/resource constraint with real numbers (never unexplained arbitrary caps like an unmotivated '16 MB limit'), show the concept on its native practitioner surface (hex/address dump, bit array, minimal code/command, or numeric table) without invented side props or substitute outside-world analogies, explicitly state the unit of one step and how position/state is observed (e.g., byte-addressed +1 = 8 bits, not 1 bit), name local ingredients (and the component seam/interface where A's output feeds B's input on composites), and show one concrete replicable operation. Natural phrasing and brief optional side analogies after the native view are allowed; fictional characters, plots, and extended allegories are banned.",
-        "- MINIMAL RUNNING CAST (single-axis complexity): declare one small, stripped-down domain cast in Section 1 and reuse it across every section; ban unrelated cross-domain baggage (e.g., no unit conversions like Wh/mWh in an arithmetic card). Introduce harder edge cases only after the clean core works.",
+        "- MINIMAL SHARED EXAMPLE & SELF-CONTAINED SECTIONS: declare one small concrete example in Section 1 (binding to conventions.json when present) and reuse it across every section, mutating one axis per twist. Every `##` section opens on its own feet. Show explicit intermediate steps with zero unshown leaps (e.g. `a.append(b) -> a == [1, 2, [3]]`; `258 = 0x0102 -> big-endian, increasing addresses [0x01, 0x02]`; `sqrt(12) = sqrt(4) * sqrt(3) [product rule for nonnegative factors] = 2 * sqrt(3)`).",
         work_rule,
-        "- ANTI-FAITH RIGOR & VARIATION (apply where relevant): in Work, progress in single-delta steps, refute 1-2 real intuitive misconceptions when present, and pick edge cases across zero/degenerate, off-by-one/scale cliff, and silent wrong-but-plausible traps (on 'comparison' operations/composites, solve the same input two ways with a 2-line crossover rule). In Generalize, earn every display formula or bound via a 2-4 step bridge from the running cast plus a compact `Symbol | Meaning | Value in running cast` table for multi-variable formulas, separate arbitrary conventions (with a 1-sentence alternative) from forced necessities where applicable, pair one surface-variation example (invariant holds) with one minimally different boundary failure (flipping one condition), and note the observable diagnostic symptom in the wild where applicable.",
-        "- ACTIVE TRANSFER & CHECKABLE RUBRIC: pick 2 fresh Transfer contexts dynamically from Forward, Debug, Invert, and Construct-from-spec (at least one applicable non-forward archetype on working/comprehensive non-primitives; interleave 1 prerequisite when >=2 exist), plus 1 sharpened look-alike non-case pointing to a non-BANNED [[related]] card (or a neutral everyday non-case if all related cards are BANNED). Close with a short full-sentence causal recap paragraph (NO condensed A -> B -> C arrow chains) and 3 plain checkable self-verification bullets (boundary definition + disqualifier, unseen input trace with invariant check, and—when parts are removable—a single-component ablation question).",
-        "- READING ERGONOMICS & PUNCTUATION: avoid em/en dashes, keep paragraphs concise (1-3 short sentences, <=75 words), bold 1-2 load-bearing phrases per block, reserve inline backticks for real code/hex/identifiers (not plain numbers like 8 or 50 GB), and use bullets for 3+ parallel items. Note: `cmap.py write` / `batch-write` auto-cleans stray em/en dashes, plain-number backticks, filler widget lead-ins, and >75w paragraphs in code.",
-        "- Every heading <=8 words, one idea, zero ': ' or ' -- ' double titles, zero boilerplate or 'Stage N' labels, zero bare card-title echoes, <60% stem overlap; >=140w (>=110w on short foundational cards) and >=2 prose paragraphs per content ## section.",
-        "- Widgets (optional): widgets.json MUST be a JSON object keyed by widget id (never a JSON array), e.g. `{\"<widget-id>\": {\"type\": \"diagram\", ...}}`; diagram edges need 1-3 word causal verb labels; stepper (cells | hex-grid | trace | graph) uses a plain 3-5 word task title ('<Verb> <object>'), short 2-4 word action step labels (max 5w; never 'Step N'/'Stage N'), synchronized expr tokens matching pointer/state names, optional kind ('attempt'|'failure'|'patch'|'normal'), <=35w causal note, and every step k>0 MUST change visible state; NEVER write filler lead-ins like 'Step through ... below.' right before ::widget[...] (prefer a 1-sentence predict-before-reveal question before failure/patch steppers). Opt-in quiz distractors map to distinct misconceptions (surface-overfitting, missing precondition, sibling swap).",
-        "- Callouts optional and sparse (0-2 default, >=40w); no ####+ headings; no standalone bold pseudo-headings; no slop phrases ('In this section', 'delve', 'It is not X, it is Y').",
-        "- Zero unshown leaps (anti-curse-of-knowledge): unpack unfamiliar objects, operations, representations, and derivations at the point of use. Never re-walk the same worked example or checklist in a trailing tail; each section advances once, and every tag in `lesson_tags` (e.g. `code-snippet`, `math-formula`) must be delivered:",
-        "    Code:  a = [1, 2]; b = [3]; a.append(b) -> a == [1, 2, [3]] (nested, not extended); b.append(4) -> a == [1, 2, [3, 4]] (aliased).",
-        "    Data:  258 as 16 bits = 0x0102 -> big-endian, increasing addresses [0x01, 0x02]; little-endian [0x02, 0x01].",
-        "    Math:  sqrt(12) = sqrt(4 * 3) [factor 4] = sqrt(4) * sqrt(3) [product rule for nonnegative factors] = 2 * sqrt(3) [sqrt(4) = 2].",
-        "- Term grounding (strict, blocks --strict): higher-layer and dependent map terms are HARD-BANNED even with a gloss — use neutral everyday examples instead. Same/lower-layer non-prerequisite terms require an explicit gloss ('term (two-or-more-word meaning)') or must be avoided.",
-        "- Link only to declared prerequisites, related ids, or existing cards via [[card-id]].",
+        "- FORMALIZE, COMPARE & CHECK: in Work, include a 1-sentence predict-before-reveal prompt before pivotal failures and fix 2-3 realistic bugs/edge cases (on `comparison` cards, solve the same input two ways + 2-line crossover rule). In Generalize, bridge numbers to formulas with a `Symbol | Meaning | Value in example` table, pair one invariant-preserving change with one single-condition failure, and note the live diagnostic symptom. In Transfer, give 2 unspoiled tasks (at least one non-forward Debug/Invert/Construct task), 1 look-alike non-case (non-BANNED [[related]]), a short full-sentence recap (NO condensed A -> B -> C arrow chains), and 3 checkable self-verification bullets.",
+        "- LAYOUT & ERGONOMICS: start at Section 1 `## <Heading>` and end with `## References` (verified URLs, canonical textbook chapters reinterpreted, or neutral lookup keywords). Headings <=8 words, no `: ` or ` -- ` double titles, no card-title echoes, <60% stem overlap; >=140w (>=110w on short foundational cards) and >=2 prose paragraphs per content `##`. Short paragraphs (1-3 sentences, <=75w), zero em/en dashes, backticks only for real code/identifiers, 0-2 sparse callouts (>=40w), no standalone bold-only lines. Deliver every tag in `lesson_tags`.",
+        '- WIDGETS (optional): widgets.json MUST be a JSON object keyed by widget id (`{"<id>": {"type": "diagram", ...}}`), matching `::widget[<id>]` in the lesson; diagram edges need 1-3 word causal labels; stepper steps must change visible state with `<=35w` notes and zero filler lead-ins.',
+        "- Term grounding (strict): `[BANNED]` higher-layer terms are forbidden even with a gloss (including verb forms like 'returns' or 'state' if `return`/`state` is listed). Non-prerequisite same/lower-layer terms must be glossed (`term (two-or-more-word meaning)`) or replaced with everyday words. Link only declared prerequisites, related ids, or existing cards via `[[card-id]]`.",
     ]
 
     if mode == "draft":
@@ -963,7 +961,7 @@ def cmd_brief(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             "SHAPE EXAMPLE (match this compact rhythm; start directly at Section 1):",
             "  ## <Specific Action Heading <=8w>",
             "  **Definition verdict first** in 1-3 short sentences naming what it is, where it lives, and what it answers.",
-            "  Concrete native surface (hex/table/code with `# state == ...` comments) and one minimal running cast.",
+            "  Concrete domain surface (hex/table/code with `# state == ...` comments) and one minimal shared example.",
             "  - **Parallel item:** short plain-language point.",
             "  ## References",
             "  - Author (Year). *Canonical Textbook Title*, Chapter X, Section Y. (reinterpreted, not copied verbatim)",
@@ -971,7 +969,7 @@ def cmd_brief(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             "",
             "WORKFLOW (SINGLE-SHOT — NO PLAN LINT, NO READ LOOP, NO LINT LOOP):",
             "1. Do NOT read extra files or run shell commands.",
-            "2. Write the complete lesson Markdown once (and optional widgets JSON if you embed ::widget[<id>]) to the target draft path.",
+            "2. Write TWO files to the target drafts directory: `<slug>.plan.txt` (compact 6-10 line plain-text plan with `terms:`, `prereqs_reused:`, and 4-step flow; stored directly in the card JSON `'plan'` field) and `<slug>.md` (clean reader-facing lesson, plus optional `<slug>.widgets.json` if you embed ::widget[<id>]).",
             "3. Stop immediately and return the output path(s). Deterministic code will clean mechanical formatting and run batch strict validation; only failing cards enter Wave-2 surgical repair.",
         ]
     else:
@@ -1369,11 +1367,11 @@ def cmd_reset(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     skipped_edited: list[str] = []
     skipped_skeleton: list[str] = []
     review_only: list[tuple[str, int, str]] = []
-
     for cid, path, card, is_synth in candidates:
         status, lesson = card.get("status"), card.get("lesson", "")
+        has_plan = bool(card.get("plan"))
         widgets = card.get("widgets") if isinstance(card.get("widgets"), dict) else {}
-        if status == "skeleton" and not lesson.strip() and not widgets:
+        if status == "skeleton" and not lesson.strip() and not has_plan and not widgets:
             if args.card_ids:
                 skipped_skeleton.append(cid)
             continue
@@ -1406,10 +1404,17 @@ def cmd_reset(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             continue
 
         arch_path = archive_card(
-            mdata.map_dir, cid, card, info, c_err, c_warn, dry_run=args.dry_run
+            mdata.map_dir,
+            cid,
+            card,
+            info,
+            c_err,
+            c_warn,
+            dry_run=args.dry_run,
         )
         if not args.dry_run:
             skeleton = dict(card, status="skeleton", lesson="")
+            skeleton.pop("plan", None)
             skeleton.pop("widgets", None)
             path.write_text(
                 dump_json(ordered_card(skeleton, schema["card_field_order"])),
@@ -1568,6 +1573,7 @@ def cmd_delete(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             cid
             for cid, (_, c, _) in selected.items()
             if (isinstance(c.get("lesson"), str) and c["lesson"].strip())
+            or bool(c.get("plan"))
             or c.get("widgets")
         ]
         print(f"{tag}delete lessons {mdata.map_dir.name}: cleared={len(affected)}")
@@ -1577,6 +1583,7 @@ def cmd_delete(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             for cid in affected:
                 path, card, _ = selected[cid]
                 updated = dict(card, lesson="", status="skeleton")
+                updated.pop("plan", None)
                 updated.pop("widgets", None)
                 path.write_text(
                     dump_json(ordered_card(updated, schema["card_field_order"])),
@@ -1644,6 +1651,15 @@ def cmd_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         return irc
     lesson_text = lesson_text.strip()
 
+    plan_obj: dict[str, list[str]] | None = None
+    plan_file = getattr(args, "plan_file", None)
+    if plan_file:
+        pf_path = Path(plan_file)
+        if not pf_path.is_file():
+            print(f"error: plan file not found: {pf_path}", file=sys.stderr)
+            return 2
+        plan_obj = parse_plan_input(pf_path.read_text(encoding="utf-8"))
+
     widgets_obj: dict[str, Any] | None = None
     has_widgets_update = False
     if args.widgets_file:
@@ -1669,6 +1685,11 @@ def cmd_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     candidate = dict(card)
     candidate["lesson"] = lesson_text
     candidate["status"] = "edited" if card.get("status") == "edited" else "generated"
+    if plan_obj is not None:
+        if plan_obj:
+            candidate["plan"] = plan_obj
+        else:
+            candidate.pop("plan", None)
     if args.clear_widgets:
         candidate.pop("widgets", None)
     elif has_widgets_update:
@@ -1861,11 +1882,15 @@ def _load_batch_entries(
         for md in sorted(dpath.glob("*.md")):
             cid = md.stem
             wfile = dpath / f"{cid}.widgets.json"
+            pfile = dpath / f"{cid}.plan.json"
+            if not pfile.exists():
+                pfile = dpath / f"{cid}.plan.txt"
             entries.append(
                 {
                     "card_id": cid,
                     "lesson_path": str(md),
                     "widgets_path": str(wfile) if wfile.exists() else "",
+                    "plan_path": str(pfile) if pfile.exists() else "",
                 }
             )
         return entries, 0
@@ -1946,6 +1971,7 @@ def cmd_batch_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         cid = item["card_id"]
         lpath = Path(item["lesson_path"])
         wpath = Path(item["widgets_path"]) if item.get("widgets_path") else None
+        ppath = Path(item["plan_path"]) if item.get("plan_path") else None
 
         resolved = mdata.resolve(cid)
         if not resolved:
@@ -2007,6 +2033,12 @@ def cmd_batch_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         candidate["status"] = (
             "edited" if card.get("status") == "edited" else "generated"
         )
+        if ppath and ppath.is_file():
+            plan_obj = parse_plan_input(ppath.read_text(encoding="utf-8"))
+            if plan_obj:
+                candidate["plan"] = plan_obj
+            else:
+                candidate.pop("plan", None)
         if widgets_obj:
             candidate["widgets"] = widgets_obj
         else:

@@ -766,11 +766,12 @@ class TestResetArchivePlanAndBrief(unittest.TestCase):
             self.assertIn("failure-driven", bm["lesson_tags"])
             self.assertNotIn("failure-driven", off["lesson_tags"])
 
-            # 2. brief surfaces failure-driven, minimal running cast, and no-arrow-chain rules
+            # 2. brief surfaces failure-driven, minimal shared example, teaching variant, and no-arrow-chain rules
             br = run_cmap("brief", str(map_dir), "bloom-filter")
             self.assertEqual(br.returncode, 0, br.stderr)
             self.assertIn("failure_driven=True", br.stdout)
-            self.assertIn("MINIMAL RUNNING CAST", br.stdout)
+            self.assertIn("MINIMAL SHARED EXAMPLE", br.stdout)
+            self.assertIn("FAILURE_DRIVEN_DESIGN", br.stdout)
             self.assertIn("FAILURE-DRIVEN Work", br.stdout)
             self.assertIn("NO condensed A -> B -> C arrow chains", br.stdout)
 
@@ -1136,7 +1137,7 @@ class TestCleanAndBatchWrite(unittest.TestCase):
                     ),
                 ),
             ]
-            map_dir = write_map(tmp, cards)
+            map_dir = write_map(Path(tmp), cards)
             drafts = tmp / "drafts"
             drafts.mkdir()
             (drafts / "ok-dirty.md").write_text(dirty_lesson, encoding="utf-8")
@@ -1532,7 +1533,7 @@ class TestPedagogyCohesionAndVerification(unittest.TestCase):
                     lesson_tags=["mental-model", "worked-example", "failure-driven"],
                 ),
             ]
-            map_dir = write_map(tmp, cards)
+            map_dir = write_map(Path(tmp), cards)
 
             # validate --strict still exits 0 because graph-health advisories are non-blocking
             val = run_cmap("validate", str(map_dir), "--strict")
@@ -1559,6 +1560,113 @@ class TestPedagogyCohesionAndVerification(unittest.TestCase):
             au_data = json.loads(au.stdout)
             self.assertEqual(au_data["populated_total"], 1)
             self.assertEqual(au_data["sampled"][0]["id"], "op-1")
+
+    def test_in_json_plan_lifecycle_and_meta_jargon_leak(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cards = [
+                make_card(
+                    "addition",
+                    title="Addition",
+                    role="operation",
+                    depth_tier="primer",
+                    foundational=True,
+                    prerequisites=[],
+                    related=["dot-product", "expectation", "multiplication", "scalar"],
+                ),
+            ]
+            map_dir = write_map(Path(tmp), cards)
+            lesson_ok = (EXEMPLARS_DIR / "math-addition.md").read_text(encoding="utf-8")
+
+            # 1. meta-jargon-leak catches 'running cast' and '<~>' in reader-facing body prose
+            leaked_md = Path(tmp) / "leaked.md"
+            leaked_md.write_text(
+                lesson_ok.replace(
+                    "## References",
+                    "Our running cast uses <~> tags.\n\n## References",
+                ),
+                encoding="utf-8",
+            )
+            bad = run_cmap(
+                "lint",
+                str(map_dir),
+                "--card",
+                "addition",
+                "--lesson-file",
+                str(leaked_md),
+                "--strict",
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("internal authoring jargon", bad.stdout + bad.stderr)
+
+            # 2. write --plan-file stores compact plain-text 'plan' directly in card JSON (no Python files)
+            ok_md = Path(tmp) / "ok.md"
+            ok_md.write_text(lesson_ok, encoding="utf-8")
+            ok_plan = Path(tmp) / "addition.plan.txt"
+            ok_plan.write_text(
+                "terms: addition, addend, sum\nprereqs_reused: none\navoid: multiplication -> scaling\n\n1. Combine Two Counts -> plain overview\n2. Add Three and Five -> step-by-step trace\n",
+                encoding="utf-8",
+            )
+            w_ok = run_cmap(
+                "write",
+                str(map_dir),
+                "addition",
+                "--lesson-file",
+                str(ok_md),
+                "--plan-file",
+                str(ok_plan),
+                "--strict",
+            )
+            self.assertEqual(w_ok.returncode, 0, w_ok.stdout + w_ok.stderr)
+            card_data = json.loads(
+                (map_dir / "concepts" / "addition.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                card_data.get("plan", {}).get("terms"), ["addition", "addend", "sum"]
+            )
+            self.assertEqual(
+                card_data.get("plan", {}).get("avoid"), ["multiplication -> scaling"]
+            )
+            self.assertEqual(len(card_data.get("plan", {}).get("steps", [])), 2)
+            self.assertFalse((map_dir / "concepts" / "addition.teach.py").exists())
+
+            # 3. reset --all archives 'plan' and clears it from the card JSON
+            rs = run_cmap("reset", str(map_dir), "--all")
+            self.assertEqual(rs.returncode, 0, rs.stdout + rs.stderr)
+            reset_data = json.loads(
+                (map_dir / "concepts" / "addition.json").read_text(encoding="utf-8")
+            )
+            self.assertNotIn("plan", reset_data)
+            arch_files = list((map_dir / ".archive" / "addition").glob("*.json"))
+            self.assertEqual(len(arch_files), 1)
+            arch_data = json.loads(arch_files[0].read_text(encoding="utf-8"))
+            self.assertEqual(
+                arch_data.get("plan", {}).get("terms"), ["addition", "addend", "sum"]
+            )
+
+            # 4. batch-write auto-loads <cid>.plan.txt into multiline JSON object and delete --lessons clears 'plan'
+            drafts = Path(tmp) / "drafts"
+            drafts.mkdir()
+            (drafts / "addition.md").write_text(lesson_ok, encoding="utf-8")
+            (drafts / "addition.plan.txt").write_text(
+                "terms: addition, sum\nprereqs_reused: none\navoid: scalar -> number\n\n1. Overview -> combining counts\n",
+                encoding="utf-8",
+            )
+            bw = run_cmap(
+                "batch-write", str(map_dir), "--dir", str(drafts), "--strict", "--json"
+            )
+            self.assertEqual(bw.returncode, 0, bw.stdout + bw.stderr)
+            bw_card = json.loads(
+                (map_dir / "concepts" / "addition.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(bw_card.get("plan", {}).get("terms"), ["addition", "sum"])
+            self.assertEqual(bw_card.get("plan", {}).get("avoid"), ["scalar -> number"])
+
+            dl = run_cmap("delete", str(map_dir), "--lessons", "--all", "--yes")
+            self.assertEqual(dl.returncode, 0, dl.stdout + dl.stderr)
+            dl_card = json.loads(
+                (map_dir / "concepts" / "addition.json").read_text(encoding="utf-8")
+            )
+            self.assertNotIn("plan", dl_card)
 
 
 if __name__ == "__main__":

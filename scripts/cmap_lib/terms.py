@@ -207,7 +207,11 @@ def find_term_violations(
     allowed_compound_tokens: set[str] = set()
     for ng in allowed_ngrams:
         if len(ng) >= 2:
-            allowed_compound_tokens.update(ng)
+            for tok in ng:
+                allowed_compound_tokens.add(tok)
+                for vng in _variant_ngrams(tok):
+                    if len(vng) == 1:
+                        allowed_compound_tokens.add(vng[0])
 
     lexicon_ngrams: dict[tuple[str, ...], tuple[str, str]] = {}
     for cid, other in sorted(cards_by_id.items()):

@@ -246,6 +246,17 @@ def prose_and_code_warnings(
             f"{rel_path}: disallowed em/en dash x{len(dash_hits)}; replace with periods, commas, colons, or parentheses"
         )
 
+    meta_hits = re.findall(
+        r"\b(?:running cast|native practitioner surface|bianshi|pudian|yiti duojie)\b|<~>",
+        prose,
+        re.IGNORECASE,
+    )
+    if meta_hits:
+        unique_hits = sorted({h.lower() for h in meta_hits})
+        warnings.append(
+            f"{rel_path}: internal authoring jargon ({', '.join(repr(h) for h in unique_hits)}) leaked into reader-facing prose; rewrite in plain student-facing language and keep <~> blocks in <slug>.teach.py"
+        )
+
     for p_words, snippet in find_long_paragraphs(uncode, max_paragraph_words):
         warnings.append(
             f"{rel_path}: prose paragraph exceeds {max_paragraph_words} words ({p_words} words, starting {snippet!r}); split into 1-3 sentence chunks or bullets"
