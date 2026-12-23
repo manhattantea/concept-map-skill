@@ -6,6 +6,7 @@ import argparse
 from collections import defaultdict
 import json
 from pathlib import Path
+import re
 import sys
 from typing import Any
 
@@ -60,15 +61,49 @@ def validate_single_card(
                     f"{rel_path}: optional 'plan' field must be a non-empty string or object"
                 )
         elif isinstance(pv, dict):
-            if not pv or not all(
-                isinstance(k, str)
-                and isinstance(v, list)
-                and all(isinstance(item, str) for item in v)
-                for k, v in pv.items()
-            ):
+            valid_plan = bool(pv)
+            for k, v in pv.items():
+                if not isinstance(k, str):
+                    valid_plan = False
+                elif k == "prereqs_reused" and isinstance(v, dict):
+                    if not all(
+                        isinstance(pk, str) and isinstance(pdesc, str)
+                        for pk, pdesc in v.items()
+                    ):
+                        valid_plan = False
+                elif isinstance(v, list):
+                    if not all(isinstance(item, str) for item in v):
+                        valid_plan = False
+                else:
+                    valid_plan = False
+            if not valid_plan:
                 errors.append(
-                    f"{rel_path}: optional 'plan' object must map string keys to lists of strings"
+                    f"{rel_path}: optional 'plan' object must map string keys to lists of strings (or prereqs_reused map)"
                 )
+            else:
+                s2_syms = pv.get("step2_new_symbols")
+                if isinstance(s2_syms, list) and len(s2_syms) > 3:
+                    errors.append(
+                        f"{rel_path}: plan step2_new_symbols has {len(s2_syms)} items (max 3 new symbols in Section 2)"
+                    )
+                pr_val = pv.get("prereqs_reused")
+                declared_prereqs = set(card.get("prerequisites") or [])
+                if isinstance(pr_val, dict):
+                    for pid, ref in pr_val.items():
+                        if declared_prereqs and pid not in declared_prereqs:
+                            warnings.append(
+                                f"{rel_path}: plan prereqs_reused '{pid}' is not listed in prerequisites"
+                            )
+                        if ref and re.search(r"[=<>±∑∫∂∇*]|/(?![a-z])", ref):
+                            warnings.append(
+                                f"{rel_path}: plan prereqs_reused refresher for '{pid}' contains formula/symbol; use 4-8 plain words"
+                            )
+                elif isinstance(pr_val, list):
+                    for pid in pr_val:
+                        if declared_prereqs and pid not in declared_prereqs:
+                            warnings.append(
+                                f"{rel_path}: plan prereqs_reused '{pid}' is not listed in prerequisites"
+                            )
         else:
             errors.append(
                 f"{rel_path}: optional 'plan' field must be a non-empty string or object"

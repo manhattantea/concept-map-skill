@@ -395,6 +395,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--errors",
         help="Inline lint error text (for --mode repair)",
     )
+    p_br.add_argument(
+        "--problem-style",
+        help=(
+            "In-lesson problem style(s): none (default), auto, or comma-separated from "
+            "drill-set, faded-steps, debug-trace, trade-study, counterexample "
+            "(overrides conventions.json problem_style)"
+        ),
+    )
 
     p_sp = _add(
         "spine",

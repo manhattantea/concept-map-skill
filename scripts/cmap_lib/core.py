@@ -428,7 +428,7 @@ def teaching_variant_for(card: dict[str, Any]) -> str:
     return "ATOMIC_PRIMER" if card.get("foundational") else "PROCEDURAL_TRACE"
 
 
-def parse_plan_input(raw_text: str) -> dict[str, list[str]]:
+def parse_plan_input(raw_text: str) -> dict[str, Any]:
     """Parse a .plan.json or plain-text .plan.txt into a clean multiline JSON object."""
     text = raw_text.strip()
     if not text:
@@ -436,42 +436,99 @@ def parse_plan_input(raw_text: str) -> dict[str, list[str]]:
     if text.startswith("{"):
         parsed = json.loads(text)
         if isinstance(parsed, dict):
-            out: dict[str, list[str]] = {}
-            for key in ("terms", "prereqs_reused", "avoid", "steps"):
+            out: dict[str, Any] = {}
+            for key in (
+                "terms",
+                "prereqs_reused",
+                "step2_new_symbols",
+                "avoid",
+                "steps",
+            ):
                 val = parsed.get(key)
-                if isinstance(val, list):
-                    out[key] = [str(x).strip() for x in val if str(x).strip()]
+                if key == "prereqs_reused" and isinstance(val, dict):
+                    cleaned_map = {
+                        str(k).strip(): str(v).strip()
+                        for k, v in val.items()
+                        if str(k).strip()
+                    }
+                    if cleaned_map:
+                        out[key] = cleaned_map
+                elif isinstance(val, list):
+                    items = [str(x).strip() for x in val if str(x).strip()]
+                    if items:
+                        out[key] = items
                 elif isinstance(val, str) and val.strip():
                     out[key] = [val.strip()]
             return out
     terms: list[str] = []
-    prereqs: list[str] = []
+    prereq_list: list[str] = []
+    prereq_map: dict[str, str] = {}
+    step2_symbols: list[str] = []
     avoid: list[str] = []
     steps: list[str] = []
+    in_prereq_block = False
+
+    def _add_prereq_entry(chunk: str) -> None:
+        item = chunk.strip().lstrip("-* ").strip()
+        if not item or item.lower() in ("none", "(none)"):
+            return
+        if m := re.match(r"^([a-z0-9-]+)\s*:\s*(.+)$", item):
+            prereq_map[m.group(1).strip()] = m.group(2).strip()
+        elif m := re.match(r"^([a-z0-9-]+)\s*\(([^)]+)\)$", item):
+            prereq_map[m.group(1).strip()] = m.group(2).strip()
+        else:
+            prereq_list.append(item)
+
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
+            in_prereq_block = False
             continue
         low = line.lower()
         if low.startswith("terms:"):
+            in_prereq_block = False
             val = line.split(":", 1)[1].strip()
             if val.lower() not in ("", "none", "(none)"):
                 terms.extend(x.strip() for x in val.split(",") if x.strip())
         elif low.startswith("prereqs_reused:") or low.startswith("prereqs:"):
             val = line.split(":", 1)[1].strip()
+            if not val:
+                in_prereq_block = True
+            else:
+                in_prereq_block = False
+                if val.lower() not in ("none", "(none)"):
+                    for part in val.split(","):
+                        _add_prereq_entry(part)
+        elif low.startswith("step2_new_symbols:") or low.startswith("step2_symbols:"):
+            in_prereq_block = False
+            val = line.split(":", 1)[1].strip()
             if val.lower() not in ("", "none", "(none)"):
-                prereqs.extend(x.strip() for x in val.split(",") if x.strip())
+                step2_symbols.extend(x.strip() for x in val.split(",") if x.strip())
         elif low.startswith("avoid:"):
+            in_prereq_block = False
             val = line.split(":", 1)[1].strip()
             if val.lower() not in ("", "none", "(none)"):
                 avoid.extend(x.strip() for x in val.split(",") if x.strip())
+        elif in_prereq_block and (
+            line.startswith("-")
+            or line.startswith("*")
+            or re.match(r"^[a-z0-9-]+\s*:", line)
+        ):
+            _add_prereq_entry(line)
         else:
+            in_prereq_block = False
             steps.append(line)
     out = {}
     if terms:
         out["terms"] = terms
-    if prereqs:
-        out["prereqs_reused"] = prereqs
+    if prereq_map:
+        for pid in prereq_list:
+            prereq_map.setdefault(pid, "")
+        out["prereqs_reused"] = prereq_map
+    elif prereq_list:
+        out["prereqs_reused"] = prereq_list
+    if step2_symbols:
+        out["step2_new_symbols"] = step2_symbols
     if avoid:
         out["avoid"] = avoid
     if steps:

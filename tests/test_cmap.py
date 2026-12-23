@@ -1668,6 +1668,175 @@ class TestPedagogyCohesionAndVerification(unittest.TestCase):
             )
             self.assertNotIn("plan", dl_card)
 
+            # 5. v2 plan format: step2_new_symbols (<=3 enforced), prereqs_reused map, formula warning
+            v2_plan = Path(tmp) / "addition_v2.plan.txt"
+            v2_plan.write_text(
+                "terms: addition, addend, sum\nprereqs_reused: none\nstep2_new_symbols: a, b\n\n1. Combine Two Counts -> plain overview\n2. Add Three and Five -> trace 3 + 5 = 8\n",
+                encoding="utf-8",
+            )
+            w_v2 = run_cmap(
+                "write",
+                str(map_dir),
+                "addition",
+                "--lesson-file",
+                str(ok_md),
+                "--plan-file",
+                str(v2_plan),
+                "--strict",
+            )
+            self.assertEqual(w_v2.returncode, 0, w_v2.stdout + w_v2.stderr)
+            v2_card = json.loads(
+                (map_dir / "concepts" / "addition.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                v2_card.get("plan", {}).get("step2_new_symbols"), ["a", "b"]
+            )
+
+            # Exceeding 3 symbols in step2_new_symbols fails validation
+            bad_v2_plan = Path(tmp) / "addition_bad_v2.plan.txt"
+            bad_v2_plan.write_text(
+                "terms: addition, sum\nprereqs_reused: none\nstep2_new_symbols: a, b, c, d\n\n1. Combine Two Counts -> plain overview\n",
+                encoding="utf-8",
+            )
+            w_bad_v2 = run_cmap(
+                "write",
+                str(map_dir),
+                "addition",
+                "--lesson-file",
+                str(ok_md),
+                "--plan-file",
+                str(bad_v2_plan),
+                "--strict",
+            )
+            self.assertNotEqual(w_bad_v2.returncode, 0)
+            self.assertIn("step2_new_symbols", w_bad_v2.stdout + w_bad_v2.stderr)
+
+            # prereqs_reused map with formula triggers warning under --strict
+            formula_plan = Path(tmp) / "addition_formula.plan.txt"
+            formula_plan.write_text(
+                "terms: addition, sum\nprereqs_reused: counting (L = a + b formula)\nstep2_new_symbols: a, b\n\n1. Combine Two Counts -> plain overview\n",
+                encoding="utf-8",
+            )
+            w_formula = run_cmap(
+                "write",
+                str(map_dir),
+                "addition",
+                "--lesson-file",
+                str(ok_md),
+                "--plan-file",
+                str(formula_plan),
+                "--strict",
+            )
+            self.assertNotEqual(w_formula.returncode, 0)
+            self.assertIn(
+                "contains formula/symbol", w_formula.stdout + w_formula.stderr
+            )
+
+    def test_brief_selectable_problem_styles_and_conventions(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            map_dir = write_map(
+                tmp,
+                [
+                    make_card(
+                        "addition",
+                        title="Addition",
+                        domain="arithmetic",
+                        role="operation",
+                        foundational=True,
+                        prerequisites=[],
+                        lesson_tags=["mental-model", "worked-example", "math-formula"],
+                    ),
+                    make_card(
+                        "staging",
+                        title="Staging",
+                        domain="rocket-propulsion",
+                        role="composite",
+                        foundational=False,
+                        prerequisites=["addition"],
+                        composed_of=["addition"],
+                        lesson_tags=[
+                            "mental-model",
+                            "worked-example",
+                            "failure-driven",
+                            "interactive-quiz",
+                        ],
+                    ),
+                ],
+            )
+            # Default (none): no IN-LESSON PROBLEM SET injected
+            res_default = run_cmap("brief", str(map_dir), "addition", "--mode", "draft")
+            self.assertEqual(res_default.returncode, 0, res_default.stderr)
+            self.assertNotIn("IN-LESSON PROBLEM SET", res_default.stdout)
+
+            # Explicit CLI --problem-style drill-set with interactive-quiz OFF
+            res_drill = run_cmap(
+                "brief",
+                str(map_dir),
+                "addition",
+                "--mode",
+                "draft",
+                "--problem-style",
+                "drill-set",
+            )
+            self.assertEqual(res_drill.returncode, 0, res_drill.stderr)
+            self.assertIn("IN-LESSON PROBLEM SET (drill-set)", res_drill.stdout)
+            self.assertIn("do NOT emit `> [!SOLUTION]`", res_drill.stdout)
+
+            # Explicit multi-style with interactive-quiz ON
+            res_multi = run_cmap(
+                "brief",
+                str(map_dir),
+                "staging",
+                "--problem-style",
+                "trade-study,debug-trace",
+            )
+            self.assertEqual(res_multi.returncode, 0, res_multi.stderr)
+            self.assertIn(
+                "IN-LESSON PROBLEM SET (trade-study, debug-trace)", res_multi.stdout
+            )
+            self.assertIn("include a single `> [!SOLUTION]`", res_multi.stdout)
+
+            # Auto selects drill-set for math operation and trade-study for rocket composite
+            res_auto_math = run_cmap(
+                "brief", str(map_dir), "addition", "--problem-style", "auto"
+            )
+            self.assertEqual(res_auto_math.returncode, 0, res_auto_math.stderr)
+            self.assertIn("IN-LESSON PROBLEM SET (drill-set)", res_auto_math.stdout)
+
+            res_auto_rocket = run_cmap(
+                "brief", str(map_dir), "staging", "--problem-style", "auto"
+            )
+            self.assertEqual(res_auto_rocket.returncode, 0, res_auto_rocket.stderr)
+            self.assertIn("IN-LESSON PROBLEM SET (trade-study)", res_auto_rocket.stdout)
+
+            # conventions.json default + CLI override to none
+            (map_dir / "conventions.json").write_text(
+                json.dumps({"problem_style": "faded-steps"}), encoding="utf-8"
+            )
+            res_conv = run_cmap("brief", str(map_dir), "addition", "--mode", "draft")
+            self.assertEqual(res_conv.returncode, 0, res_conv.stderr)
+            self.assertIn("IN-LESSON PROBLEM SET (faded-steps)", res_conv.stdout)
+
+            res_override = run_cmap(
+                "brief",
+                str(map_dir),
+                "addition",
+                "--mode",
+                "draft",
+                "--problem-style",
+                "none",
+            )
+            self.assertEqual(res_override.returncode, 0, res_override.stderr)
+            self.assertNotIn("IN-LESSON PROBLEM SET", res_override.stdout)
+
+            # Invalid problem style fails cleanly with exit code 2
+            res_bad = run_cmap(
+                "brief", str(map_dir), "addition", "--problem-style", "bogus-style"
+            )
+            self.assertEqual(res_bad.returncode, 2)
+            self.assertIn("unknown problem style", res_bad.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

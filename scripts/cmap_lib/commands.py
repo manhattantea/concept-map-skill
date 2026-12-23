@@ -579,6 +579,120 @@ DEPTH_SCAFFOLDING_HINTS: dict[str, str] = {
     "comprehensive": "Low redundant guidance: lead directly with constraints, invariants, and multi-factor trade-offs; emphasize boundary analysis, inversion, and minimal construction over repeating prerequisite steps.",
 }
 
+PROBLEM_STYLES: dict[str, str] = {
+    "drill-set": (
+        "Numbered progressive computation/variation set (3-5 items, e.g., '1. Given x = 100, y = 200, solve for...'): "
+        "progress along one axis per item (warm-up -> surface/unit shift -> single-axis twist -> boundary or inverse solve). "
+        "Keep every item concrete and solvable on paper."
+    ),
+    "faded-steps": (
+        "Numbered faded worked-example chain (2-3 items): "
+        "(1) a worked multi-step derivation with 1 load-bearing expression replaced by `___`, "
+        "(2) a second item with 2 blanks removed, and (3) a cold clone with fresh numbers."
+    ),
+    "debug-trace": (
+        "Numbered diagnostic triage / 'spot the first bad line' set (2-3 items): "
+        "give a 4-6 line calculation, field/telemetry log, or execution trace that yields a plausible-looking wrong result; "
+        "ask the learner to pinpoint the bad line or root cause, name the violated invariant or cheapest discriminating check, and state the minimal fix."
+    ),
+    "trade-study": (
+        "Numbered constraint trade-study & Fermi sanity set (2-3 items): "
+        "start from a concrete baseline spec, tighten one real-world constraint (ask which coupled variable moves, why, and where the feasibility cliff sits), "
+        "and include one order-of-magnitude sanity check proving or refuting a reported claim with explicit units."
+    ),
+    "counterexample": (
+        "Numbered break-the-rule & construct-from-spec set (2-3 items): "
+        "give an over-broad claim and ask for the smallest concrete counterexample plus the missing qualifier, "
+        "then give a target outcome with 2-3 hard constraints and ask the learner to construct one minimal valid instance."
+    ),
+}
+
+VALID_PROBLEM_STYLES = frozenset({"none", "auto", *PROBLEM_STYLES.keys()})
+
+
+def auto_problem_style_for(card: dict[str, Any]) -> str:
+    """Pick one fitting in-lesson problem style from card role, domain, and lesson_tags."""
+    role = str(card.get("role", ""))
+    bag = " ".join(
+        [
+            str(card.get("domain", "")),
+            " ".join(card.get("tags", [])),
+            " ".join(card.get("lesson_tags", [])),
+        ]
+    ).lower()
+    if role in ("property", "constraint"):
+        return "counterexample"
+    if any(
+        k in bag
+        for k in (
+            "math",
+            "arithmetic",
+            "algebra",
+            "calculus",
+            "probability",
+            "statistics",
+            "linear-algebra",
+            "math-formula",
+        )
+    ):
+        return "drill-set" if role in ("primitive", "operation") else "faded-steps"
+    if role in ("composite", "representation"):
+        return (
+            "trade-study"
+            if any(
+                k in bag
+                for k in (
+                    "rocket",
+                    "propulsion",
+                    "aerospace",
+                    "agriculture",
+                    "agronomy",
+                    "irrigation",
+                    "soil",
+                    "energy",
+                    "economics",
+                )
+            )
+            else "debug-trace"
+        )
+    return "drill-set"
+
+
+def resolve_problem_styles(
+    cli_value: str | None,
+    card: dict[str, Any],
+    conventions: dict[str, Any] | None,
+) -> tuple[list[str], str | None]:
+    """Resolve active in-lesson problem styles (CLI flag > conventions.json > none)."""
+    raw: Any = cli_value
+    if raw is None and isinstance(conventions, dict):
+        raw = conventions.get("problem_style")
+    if raw is None:
+        return [], None
+    if isinstance(raw, list):
+        tokens = [str(x).strip().lower() for x in raw if str(x).strip()]
+    else:
+        tokens = [tok.strip().lower() for tok in str(raw).split(",") if tok.strip()]
+    if not tokens:
+        return [], None
+    invalid = [t for t in tokens if t not in VALID_PROBLEM_STYLES]
+    if invalid:
+        allowed = ", ".join(sorted(VALID_PROBLEM_STYLES))
+        return (
+            [],
+            f"unknown problem style(s): {', '.join(invalid)} (choose from: {allowed})",
+        )
+    if "none" in tokens:
+        if len(tokens) > 1:
+            return [], "'none' cannot be combined with other problem styles"
+        return [], None
+    resolved: list[str] = []
+    for tok in tokens:
+        style = auto_problem_style_for(card) if tok == "auto" else tok
+        if style not in resolved:
+            resolved.append(style)
+    return resolved[:2], None
+
 
 def build_context_payload(
     map_dir: Path, card_id: str, depth: int, schema: dict[str, Any]
@@ -935,16 +1049,36 @@ def cmd_brief(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     variant_name = teaching_variant_for(t)
     role_snippet = ROLE_MICRO_SNIPPETS.get(str(t.get("role")), "")
     tier_hint = DEPTH_SCAFFOLDING_HINTS.get(str(t.get("depth_tier")), "")
+    problem_styles, ps_err = resolve_problem_styles(
+        getattr(args, "problem_style", None), t, payload.get("conventions")
+    )
+    if ps_err:
+        print(f"error: {ps_err}", file=sys.stderr)
+        return 2
+    problem_rules: list[str] = []
+    if problem_styles:
+        style_desc = " ".join(f"[{s}] {PROBLEM_STYLES[s]}" for s in problem_styles)
+        answer_rule = (
+            "Because `interactive-quiz` is ON, include a single `> [!SOLUTION]` callout (>=40w) right after the numbered set with concise step-by-step answers."
+            if t.get("interactive_quiz")
+            else "Because `interactive-quiz` is OFF, do NOT emit `> [!SOLUTION]`; instead follow the numbered set with 1-2 short plain-prose verification hints (expected unit, sanity bound, or intermediate checkpoint) without spoiling the final answer."
+        )
+        problem_rules.append(
+            f"- IN-LESSON PROBLEM SET ({', '.join(problem_styles)}): inside the final Transfer `##` section (do NOT add an extra `##` heading), include a concrete numbered problem list (`1. ...`, `2. ...`, `3. ...`) following: {style_desc} "
+            "Originality & verification: if drawing on a textbook or open source (e.g., OpenStax, NASA NTRS, USDA/FAO), extract only the structural skeleton and instantiate with fresh numbers, wording, and setting (cite the source in `## References`); verify all numeric answers and unit conversions exactly. "
+            + answer_rule
+        )
     rules_block = [
         "WRITING RULES (do not load SKILL.md or /personal-prose):",
-        f"- MULTILINE IN-JSON PLAN (`<slug>.plan.txt`, variant `{variant_name}`): first write a compact plain-text plan to `<slug>.plan.txt` (auto-parsed into a multiline JSON object in `'plan'`, NO Python files) with 4 parts: `terms:` (minimal active terms), `prereqs_reused:` (prerequisite ids reused, or `none`), `avoid:` (3-6 banned/off-closure words mapped to safe plain replacements, e.g. `function -> routine, state -> position, return -> output`), and 4 numbered lines naming your ACTUAL `##` headings (`1. <Heading <=8w> -> <single goal>`). Checking `avoid:` and real headings upfront prevents term and heading lint errors.",
-        "- HUMAN WORKING-MEMORY BUDGET & GRADUAL FLOW: a reader holds only 3-5 active items at once. Section 1 MUST be a calm high-level overview (plain definition, why it matters, 2-3 moving parts in everyday English, ZERO symbol soup or parameter dumps). Introduce at most 2-3 new symbols/mechanics per later section, and add a brief 4-8 word plain-English refresher whenever reusing a prerequisite.",
+        f"- MULTILINE IN-JSON PLAN (`<slug>.plan.txt`, variant `{variant_name}`): first write a compact plain-text plan to `<slug>.plan.txt` (auto-parsed into a multiline JSON object in `'plan'`, NO Python files) with 4 parts: `terms:` (3-5 active terms), `prereqs_reused:` (`<id> (4-8 word plain-English refresher, zero formulas)`, or `none` — every declared prerequisite MUST be actively reused in Section 2), `step2_new_symbols:` (at most 3 new symbols/variables introduced in Section 2, or `none`), and 4 numbered lines naming your ACTUAL `##` headings (`1. <Heading <=8w> -> <single goal>`). Do NOT write an `avoid:` euphemism list; rely on `HIGH-RISK TERMS` and `defers_to` above to prevent spoilers.",
+        "- HUMAN WORKING-MEMORY BUDGET & GRADUAL FLOW: a reader holds only 3-5 active items at once. Section 1 MUST be a calm high-level overview (plain definition, why it matters, <=3-4 moving parts in everyday English, ZERO variables like `n`/`n+1`/`x` or symbol dumps). Section 2 introduces ONLY the <=3 new symbols listed in `step2_new_symbols` (normal compact equation syntax is fine for those <=3 symbols) while actively reusing every declared prerequisite with a 4-8 word plain-English refresher (no formulas inside refreshers).",
         "- ZERO META-JARGON & ZERO ORPHANS: never write internal jargon ('running cast', 'native practitioner surface', 'Bianshi', 'pudian', 'yiti duojie', '<~>') in prose. Every defined term must be processed in at least one concrete step; never print inline answers inside Transfer prompts; never leave thinking-out-loud corrections ('...? No, ...').",
         f"- DYNAMIC APPLICABILITY & SCAFFOLDING ({t['role']}/{t['depth_tier']}, foundational={t['foundational']}): {tier_hint} Apply only techniques that genuinely fit; never force fake failures onto atomic primitives.",
         *([f"- ROLE PATTERN ({t['role']}): {role_snippet}"] if role_snippet else []),
         "- MINIMAL SHARED EXAMPLE & SELF-CONTAINED SECTIONS: declare one small concrete example in Section 1 (binding to conventions.json when present) and reuse it across every section, mutating one axis per twist. Every `##` section opens on its own feet. Show explicit intermediate steps with zero unshown leaps (e.g. `a.append(b) -> a == [1, 2, [3]]`; `258 = 0x0102 -> big-endian, increasing addresses [0x01, 0x02]`; `sqrt(12) = sqrt(4) * sqrt(3) [product rule for nonnegative factors] = 2 * sqrt(3)`).",
         work_rule,
         "- FORMALIZE, COMPARE & CHECK: in Work, include a 1-sentence predict-before-reveal prompt before pivotal failures and fix 2-3 realistic bugs/edge cases (on `comparison` cards, solve the same input two ways + 2-line crossover rule). In Generalize, bridge numbers to formulas with a `Symbol | Meaning | Value in example` table, pair one invariant-preserving change with one single-condition failure, and note the live diagnostic symptom. In Transfer, give 2 unspoiled tasks (at least one non-forward Debug/Invert/Construct task), 1 look-alike non-case (non-BANNED [[related]]), a short full-sentence recap (NO condensed A -> B -> C arrow chains), and 3 checkable self-verification bullets.",
+        *problem_rules,
         "- LAYOUT & ERGONOMICS: start at Section 1 `## <Heading>` and end with `## References` (verified URLs, canonical textbook chapters reinterpreted, or neutral lookup keywords). Headings <=8 words, no `: ` or ` -- ` double titles, no card-title echoes, <60% stem overlap; >=140w (>=110w on short foundational cards) and >=2 prose paragraphs per content `##`. Short paragraphs (1-3 sentences, <=75w), zero em/en dashes, backticks only for real code/identifiers, 0-2 sparse callouts (>=40w), no standalone bold-only lines. Deliver every tag in `lesson_tags`.",
         '- WIDGETS (optional): widgets.json MUST be a JSON object keyed by widget id (`{"<id>": {"type": "diagram", ...}}`), matching `::widget[<id>]` in the lesson; diagram edges need 1-3 word causal labels; stepper steps must change visible state with `<=35w` notes and zero filler lead-ins.',
         "- Term grounding (strict): `[BANNED]` higher-layer terms are forbidden even with a gloss (including verb forms like 'returns' or 'state' if `return`/`state` is listed). Non-prerequisite same/lower-layer terms must be glossed (`term (two-or-more-word meaning)`) or replaced with everyday words. Link only declared prerequisites, related ids, or existing cards via `[[card-id]]`.",
@@ -969,7 +1103,7 @@ def cmd_brief(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             "",
             "WORKFLOW (SINGLE-SHOT — NO PLAN LINT, NO READ LOOP, NO LINT LOOP):",
             "1. Do NOT read extra files or run shell commands.",
-            "2. Write TWO files to the target drafts directory: `<slug>.plan.txt` (compact 6-10 line plain-text plan with `terms:`, `prereqs_reused:`, and 4-step flow; stored directly in the card JSON `'plan'` field) and `<slug>.md` (clean reader-facing lesson, plus optional `<slug>.widgets.json` if you embed ::widget[<id>]).",
+            "2. Write TWO files to the target drafts directory: `<slug>.plan.txt` (compact 7-10 line plain-text plan with `terms:`, `prereqs_reused:`, `step2_new_symbols:`, and 4-step flow; stored directly in the card JSON `'plan'` field) and `<slug>.md` (clean reader-facing lesson, plus optional `<slug>.widgets.json` if you embed ::widget[<id>]).",
             "3. Stop immediately and return the output path(s). Deterministic code will clean mechanical formatting and run batch strict validation; only failing cards enter Wave-2 surgical repair.",
         ]
     else:
