@@ -57,6 +57,7 @@ class CleanReport:
     backticks_stripped: int = 0
     filler_leadins_removed: int = 0
     paragraphs_split: int = 0
+    latex_escapes_fixed: int = 0
 
     @property
     def total_fixes(self) -> int:
@@ -66,6 +67,7 @@ class CleanReport:
             + self.backticks_stripped
             + self.filler_leadins_removed
             + self.paragraphs_split
+            + self.latex_escapes_fixed
         )
 
     def to_dict(self) -> dict[str, int]:
@@ -477,6 +479,46 @@ def clean_widgets(widgets: Any) -> tuple[Any, int]:
     return widgets, 0
 
 
+_MATH_SPAN_RE = re.compile(r"(\$\$[\s\S]*?\$\$|\$(?!\s)[^$\n]+?(?<!\s)\$)")
+_DOUBLE_BS_CMD_RE = re.compile(r"\\\\([A-Za-z]+)")
+_CTRL_LATEX_MAP = (
+    ("\x07", r"\a"),  # \alpha accidentally decoded as BEL
+    ("\x08", r"\b"),  # \beta accidentally decoded as BS
+    ("\x0c", r"\f"),  # \frac accidentally decoded as FF
+)
+_TAB_LATEX_RE = re.compile(r"\t(heta|imes|ext|au|o\b|op\b|riangle)")
+
+
+def _clean_latex_in_text(text: str, report: CleanReport) -> str:
+    """Repair double-escaped LaTeX commands and control-char escapes inside math."""
+    out_lines: list[str] = []
+    in_fence = False
+    for line in text.splitlines(keepends=True):
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+            out_lines.append(line)
+            continue
+        if in_fence:
+            out_lines.append(line)
+            continue
+
+        def _fix_math(m: re.Match[str]) -> str:
+            span = m.group(0)
+            fixed = span
+            for ctrl, rep in _CTRL_LATEX_MAP:
+                if ctrl in fixed:
+                    report.latex_escapes_fixed += fixed.count(ctrl)
+                    fixed = fixed.replace(ctrl, rep)
+            fixed, n_tab = _TAB_LATEX_RE.subn(r"\\t\1", fixed)
+            report.latex_escapes_fixed += n_tab
+            fixed, n_bs = _DOUBLE_BS_CMD_RE.subn(r"\\\1", fixed)
+            report.latex_escapes_fixed += n_bs
+            return fixed
+
+        out_lines.append(_MATH_SPAN_RE.sub(_fix_math, line))
+    return "".join(out_lines)
+
+
 def clean_lesson(
     lesson: str,
     widgets: dict[str, Any] | None = None,
@@ -489,6 +531,7 @@ def clean_lesson(
     code blocks, inline code, math, URLs, wikilinks, tables, and ## References.
     """
     report = CleanReport()
+    lesson = _clean_latex_in_text(lesson, report)
 
     # Keep ## References untouched except trailing whitespace/em-dash hygiene
     parts = _REFS_SPLIT_RE.split(lesson, maxsplit=1)

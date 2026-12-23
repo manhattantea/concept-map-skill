@@ -123,6 +123,17 @@ ISSUE_RULES: list[tuple[str, str, re.Pattern[str]]] = [
         ("code-state", "prose", r"shows no resulting state"),
         ("stepper-label-length", "widgets", r"stepper step label"),
         ("stepper-note-length", "widgets", r"stepper step note"),
+        ("stepper-noop-step", "widgets", r"identical visual state to previous step"),
+        ("arrow-chain-recap", "prose", r"condensed arrow chain in closing section"),
+        ("orphan-card", "advisory", r"graph-health: orphan in-scope card"),
+        ("prerequisite-depth-spike", "advisory", r"graph-health: layer jump"),
+        ("prereq-fan-in", "advisory", r"graph-health: high prerequisite fan-in"),
+        ("missing-role-coverage", "advisory", r"graph-health: missing role coverage"),
+        (
+            "unmaterialized-hotspot",
+            "advisory",
+            r"graph-health: unmaterialized prerequisite hotspot",
+        ),
         ("plan-terms", "plan", r"plan: terms"),
         ("plan-definition", "plan", r"plan: missing opening definition"),
         ("plan-cast", "plan", r"plan: missing running cast"),
@@ -131,6 +142,9 @@ ISSUE_RULES: list[tuple[str, str, re.Pattern[str]]] = [
         ("plan-contrast", "plan", r"plan: missing (?:contrast|non-case)"),
         ("plan-format", "plan", r"plan: (?:no sections|section line)"),
         ("cycle", "graph", r"prerequisite cycle"),
+        ("duplicate-paragraph", "ergonomics", r"duplicate paragraph detected"),
+        ("broken-latex", "ergonomics", r"broken LaTeX escaping"),
+        ("self-link", "graph", r"self-wikilink"),
         ("widgets", "schema", r"widget|SOLUTION|quiz"),
     )
 ]
@@ -158,6 +172,9 @@ RULE_HINTS: dict[str, str] = {
     "title-overlap": "Headings repeated each other's wording; vary them by naming each section's job.",
     "repeated-h2-across-cards": "Headings were copied across cards; write concept-specific headings.",
     "wikilink": "Wikilinks pointed at unknown ids; link only to declared prerequisites, related cards, or existing cards.",
+    "duplicate-paragraph": "A paragraph was repeated verbatim; cut duplicated blocks and stitched tails.",
+    "broken-latex": "Math contained double-escaped commands (\\\\gamma) or control characters; use single-backslash LaTeX.",
+    "self-link": "Remove self-referencing [[<own-id>]] wikilinks inside the card's own lesson.",
     "banned-term": "A higher-layer or dependent map term appeared on a lower-layer card; remove it and use neutral everyday examples instead.",
     "undefined-term": "A same/lower-layer map term outside the prerequisite closure appeared without an explicit gloss; gloss it ('term (plain meaning)'), add it to prerequisites, or avoid it.",
     "prose-slop": "Prose used filler phrases; open on the concrete point and state claims plainly.",
@@ -167,6 +184,13 @@ RULE_HINTS: dict[str, str] = {
     "widget-filler-leadin": "Remove filler lead-ins like 'Step through ... below.' right before ::widget[...]; drop straight into the widget or use a 1-sentence prediction hook.",
     "stepper-label-length": "Shorten stepper step labels to 2-4 plain action words (max 5 words, never 'Step N' or 'Stage N') so named Next/Prev buttons stay crisp.",
     "stepper-note-length": "Tighten stepper step notes to 1-2 short causal sentences (<=35 words) stating the operation and visible result.",
+    "stepper-noop-step": "Every stepper step after step 1 must change at least one visible state element (items, states, highlights, pointers, bytes, spans, state, changed, active_nodes, active_edges).",
+    "arrow-chain-recap": "Replace condensed 'A -> B -> C' arrow chains in the closing section with 2-4 full plain-English causal sentences.",
+    "orphan-card": "Connect this isolated in-scope card to the prerequisite DAG or remove it if out of scope.",
+    "prerequisite-depth-spike": "Check whether a bridge/glue concept is missing between these distant topological layers.",
+    "prereq-fan-in": "Consider extracting an intermediate composite concept to reduce high prerequisite fan-in.",
+    "missing-role-coverage": "Consider adding missing constraint, property, or operation cards so the map covers lifecycle and failure boundaries.",
+    "unmaterialized-hotspot": "Several cards share this unmaterialized prerequisite; consider bringing it in-scope or scaffolding it first.",
     "code-state": "Code blocks hid their resulting state; show values after each changing line with inline comments or an output block.",
     "plan-terms": "The plan omitted or malformed its Terms list; write 'Terms: none' or pair each new non-prior term with a plain-language gloss ('term: gloss').",
     "plan-definition": "The plan omitted the opening definition: add a 'Definition:' line stating plainly what the concept is, where it lives, and what it answers.",
@@ -397,8 +421,28 @@ def issue_rule(message: str) -> tuple[str, str]:
     return "schema", "schema"
 
 
+def load_conventions(map_dir: Path) -> dict[str, Any] | None:
+    """Load optional map-level conventions.json (<=400 tokens of shared spine metadata)."""
+    cpath = map_dir / "conventions.json"
+    if not cpath.is_file():
+        return None
+    try:
+        data = json.loads(cpath.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
 def is_length_issue(message: str) -> bool:
     return issue_rule(message)[1] == "length"
+
+
+def is_advisory_issue(message: str) -> bool:
+    return issue_rule(message)[1] == "advisory"
+
+
+def is_non_blocking_issue(message: str) -> bool:
+    return issue_rule(message)[1] in ("length", "advisory")
 
 
 def split_strict(
@@ -406,13 +450,13 @@ def split_strict(
 ) -> tuple[list[str], list[str]]:
     if not strict:
         return list(errors), list(warnings)
-    promoted = [w for w in warnings if not is_length_issue(w)]
-    review = [w for w in warnings if is_length_issue(w)]
+    promoted = [w for w in warnings if not is_non_blocking_issue(w)]
+    review = [w for w in warnings if is_non_blocking_issue(w)]
     return list(errors) + promoted, review
 
 
 def needs_rewrite(errors: list[str], warnings: list[str]) -> bool:
-    return bool(errors) or any(not is_length_issue(w) for w in warnings)
+    return bool(errors) or any(not is_non_blocking_issue(w) for w in warnings)
 
 
 def rule_counts(messages: list[str]) -> dict[str, int]:
@@ -422,4 +466,8 @@ def rule_counts(messages: list[str]) -> dict[str, int]:
 def issue_label(message: str, is_error: bool) -> str:
     if is_error:
         return "ERROR: "
-    return "REVIEW:" if is_length_issue(message) else "WARN:  "
+    if is_length_issue(message):
+        return "REVIEW:"
+    if is_advisory_issue(message):
+        return "ADVISORY:"
+    return "WARN:  "

@@ -24,6 +24,7 @@ from .core import (
     issue_label,
     issue_rule,
     layout_limits_from,
+    load_conventions,
     load_map,
     needs_rewrite,
     normalize_heading,
@@ -535,6 +536,46 @@ def _format_prior_attempt(arch: dict[str, Any]) -> list[str]:
     return lines
 
 
+ROLE_MICRO_SNIPPETS: dict[str, str] = {
+    "primitive": (
+        "Anti-pattern: inventing a fake failure arc or abstract analogies for an atomic object. "
+        "Gold: show the literal native value (bits/bytes/number/token), trace 2-3 boundary/representation cases, "
+        "separate convention from necessity if applicable, and apply it cleanly in two fresh contexts."
+    ),
+    "operation": (
+        "Anti-pattern: describing the operation in prose without exact intermediate states. "
+        "Gold: step through one minimal cast with single-delta changes, repair 2-3 high-yield traps (including a silent failure if possible), "
+        "earn any cost/formula by counting steps, and include a Debug or Invert task when applicable."
+    ),
+    "representation": (
+        "Anti-pattern: listing format fields abstractly without showing raw bytes or layout failure. "
+        "Gold: show the exact byte/cell layout side-by-side (valid vs broken), state what convention was chosen vs what physics/parsing forces, "
+        "and trace reading/writing one concrete payload."
+    ),
+    "property": (
+        "Anti-pattern: stating the property as a memorized definition. "
+        "Gold: test the predicate step-by-step on a holding case and a minimally different near-miss failing case (flipping one condition), "
+        "then use the property as a diagnostic shortcut in Transfer."
+    ),
+    "constraint": (
+        "Anti-pattern: asserting a rule 'by faith' without showing what breaks if violated. "
+        "Gold: feed a concrete violating input on the running cast, show the exact corruption or wrong output, enforce the minimal check, "
+        "and note the observable diagnostic symptom in the wild."
+    ),
+    "composite": (
+        "Anti-pattern: treating child components as black boxes or surveying parts without assembly. "
+        "Gold: name the exact seam/interface where Component A's output feeds Component B's input, run attempt -> real-scale failure -> minimal patch in prose, "
+        "derive key bounds from the cast, and include a minimal Construct-from-spec or Debug task in Transfer."
+    ),
+}
+
+DEPTH_SCAFFOLDING_HINTS: dict[str, str] = {
+    "primer": "Higher guidance: show explicit line-by-line intermediate states on a single-axis cast; Forward + Debug (or two varied Forward) transfer suffices; skip forced reverse-engineering/construction if low-effort.",
+    "working": "Medium guidance: trace the novel mechanism in full while compressing elementary prerequisite arithmetic; include at least one applicable non-forward transfer task (Debug, Invert, or Construct-from-spec).",
+    "comprehensive": "Low redundant guidance: lead directly with constraints, invariants, and multi-factor trade-offs; emphasize boundary analysis, inversion, and minimal construction over repeating prerequisite steps.",
+}
+
+
 def build_context_payload(
     map_dir: Path, card_id: str, depth: int, schema: dict[str, Any]
 ) -> tuple[dict[str, Any] | None, int]:
@@ -622,11 +663,74 @@ def build_context_payload(
             ),
         }
 
+    conventions = load_conventions(map_dir)
+    cur_layer = layers.get(card_id, 0)
+    direct_prereqs = [
+        {
+            "id": pid,
+            "title": cards_only[pid].get("title"),
+            "description": cards_only[pid].get("description"),
+        }
+        for pid in target.get("prerequisites", [])
+        if pid in cards_only
+    ]
+    direct_dependents = sorted(
+        cid for cid, c in cards_only.items() if card_id in c.get("prerequisites", [])
+    )
+    defer_ids = list(dict.fromkeys([*target.get("related", []), *direct_dependents]))
+    defers_to = [
+        {
+            "id": did,
+            "title": cards_only[did].get("title"),
+            "description": cards_only[did].get("description"),
+            "layer": layers.get(did, 0),
+        }
+        for did in defer_ids
+        if did in cards_only
+        and did not in ancestor_ids
+        and did != card_id
+        and layers.get(did, 0) <= cur_layer
+        and card_id not in prerequisite_closure(did, cards_only)
+    ]
+    risk_terms: list[dict[str, Any]] = []
+    for cid_other, c_other in sorted(cards_only.items()):
+        if cid_other == card_id or cid_other in ancestor_ids:
+            continue
+        other_layer = layers.get(cid_other, 0)
+        is_direct = cid_other in defer_ids
+        is_banned = other_layer > cur_layer or (
+            card_id in prerequisite_closure(cid_other, cards_only)
+        )
+        title_str = str(c_other.get("title") or "").strip()
+        is_single_word = len(title_str.split()) == 1
+        if is_direct:
+            priority = 0
+        elif is_banned and is_single_word:
+            priority = 1
+        elif not is_banned and is_single_word:
+            priority = 2
+        elif not is_banned:
+            priority = 3
+        else:
+            continue
+        risk_terms.append(
+            {
+                "id": cid_other,
+                "title": title_str,
+                "kind": "BANNED" if is_banned else "GLOSS",
+                "priority": priority,
+            }
+        )
+    risk_terms.sort(key=lambda r: (r["priority"], r["kind"], str(r["id"])))
+    top_risk_terms = [
+        {"id": r["id"], "title": r["title"], "kind": r["kind"]} for r in risk_terms[:16]
+    ]
+
     return {
         "target": {
             **{k: target.get(k) for k in schema["card_field_order"] if k != "lesson"},
             "kind": target_kind,
-            "layer": layers.get(card_id, 0),
+            "layer": cur_layer,
             "lesson_words": len(lesson_body(target.get("lesson", "")).split())
             if target.get("lesson")
             else 0,
@@ -637,6 +741,13 @@ def build_context_payload(
             "interactive_quiz": "interactive-quiz" in target.get("lesson_tags", []),
             "exemplar": pick_exemplar(target),
         },
+        "conventions": conventions,
+        "ownership": {
+            "owns": f"{card_id}: {target.get('description')}",
+            "prereqs_cover": direct_prereqs,
+            "defers_to": defers_to[:8],
+        },
+        "risk_terms": top_risk_terms,
         "neighbors": neighbors,
         "defined_prior_terms": prior_terms,
         "term_violations_in_current_card": violations_now,
@@ -694,6 +805,37 @@ def format_context_lines(payload: dict[str, Any]) -> list[str]:
     if payload["unmaterialized_prerequisites"]:
         lines.append(
             f"  unmaterialized_prereqs: {', '.join(payload['unmaterialized_prerequisites'])}"
+        )
+    if payload.get("conventions"):
+        lines.append(
+            "MAP CONVENTIONS (shared spine from conventions.json; align notation/units/fixtures):"
+        )
+        for ck, cv in payload["conventions"].items():
+            val_str = (
+                json.dumps(cv, ensure_ascii=False)
+                if isinstance(cv, (dict, list))
+                else str(cv)
+            )
+            lines.append(f"  - {ck}: {val_str}")
+    if own := payload.get("ownership"):
+        lines.append(
+            "OWNERSHIP BOUNDARIES (keep self-contained, avoid duplicating neighbor lessons):"
+        )
+        lines.append(f"  - You own: {own['owns']}")
+        if own.get("prereqs_cover"):
+            p_list = ", ".join(p["id"] for p in own["prereqs_cover"])
+            lines.append(
+                f"  - Already covered by prerequisites (ground briefly, link [[id]], do not re-derive): {p_list}"
+            )
+        if own.get("defers_to"):
+            d_list = ", ".join(d["id"] for d in own["defers_to"])
+            lines.append(
+                f"  - Deferred to related/dependents (1-sentence contrast only, do not teach): {d_list}"
+            )
+    if rterms := payload.get("risk_terms"):
+        formatted_risk = ", ".join(f"{r['title']} [{r['kind']}]" for r in rterms)
+        lines.append(
+            f"HIGH-RISK TERMS (never use BANNED; gloss or avoid GLOSS): {formatted_risk}"
         )
     if payload["neighbors"]:
         lines.append(
@@ -786,18 +928,23 @@ def cmd_brief(args: argparse.Namespace, schema: dict[str, Any]) -> int:
         if is_fd
         else "- SELF-CONTAINED SECTIONS & Work: stop Orient after declaring the native surface, ingredients, and running cast. Every ## section must open on its own feet (never as a continuation of the previous section). Work walks through one complete worked trace on the running cast in flowing prose with exact intermediate values and 2-3 realistic mistakes or edge cases, flagged and repaired immediately."
     )
+    role_snippet = ROLE_MICRO_SNIPPETS.get(str(t.get("role")), "")
+    tier_hint = DEPTH_SCAFFOLDING_HINTS.get(str(t.get("depth_tier")), "")
     rules_block = [
         "WRITING RULES (do not load SKILL.md or /personal-prose):",
-        "- Start directly at Section 1 '## <Heading>'; end with '## References' (visible URLs or neutral lookup keywords).",
-        "- SITUATED DEFINITION-FIRST & NATIVE SURFACE: sentence 1 gives a plain-language definition naming what the concept is, where it lives in real systems/domains, and what it answers. Ground any scale/resource constraint with real numbers (never unexplained arbitrary caps like an unmotivated '16 MB limit'), show the concept on its native practitioner surface (hex/address dump, bit array, minimal code/command, or numeric table) without invented side props or substitute outside-world analogies, explicitly state the unit of one step and how position/state is observed (e.g., byte-addressed +1 = 8 bits, not 1 bit), and show one concrete replicable operation. Natural phrasing and brief optional side analogies after the native view are allowed; fictional characters, plots, and extended allegories are banned.",
+        f"- DYNAMIC APPLICABILITY & SCAFFOLDING ({t['role']}/{t['depth_tier']}, foundational={t['foundational']}): {tier_hint} Apply only techniques that genuinely fit this concept; never force artificial reverse-engineering, construction, or convention splits on low-effort atomic primitives.",
+        *([f"- ROLE PATTERN ({t['role']}): {role_snippet}"] if role_snippet else []),
+        "- Start directly at Section 1 '## <Heading>'; end with '## References' (verified primary-source URLs displayed visibly, canonical textbook chapters such as 'Author (Year). *Book Title*, Ch. X, Sec. Y' whose teaching you reinterpret without copying verbatim, or neutral lookup keywords).",
+        "- SITUATED DEFINITION-FIRST & NATIVE SURFACE: sentence 1 gives a plain-language definition naming what the concept is, where it lives in real systems/domains, and what it answers. Ground any scale/resource constraint with real numbers (never unexplained arbitrary caps like an unmotivated '16 MB limit'), show the concept on its native practitioner surface (hex/address dump, bit array, minimal code/command, or numeric table) without invented side props or substitute outside-world analogies, explicitly state the unit of one step and how position/state is observed (e.g., byte-addressed +1 = 8 bits, not 1 bit), name local ingredients (and the component seam/interface where A's output feeds B's input on composites), and show one concrete replicable operation. Natural phrasing and brief optional side analogies after the native view are allowed; fictional characters, plots, and extended allegories are banned.",
         "- MINIMAL RUNNING CAST (single-axis complexity): declare one small, stripped-down domain cast in Section 1 and reuse it across every section; ban unrelated cross-domain baggage (e.g., no unit conversions like Wh/mWh in an arithmetic card). Introduce harder edge cases only after the clean core works.",
         work_rule,
+        "- ANTI-FAITH RIGOR & VARIATION (apply where relevant): in Work, progress in single-delta steps, refute 1-2 real intuitive misconceptions when present, and pick edge cases across zero/degenerate, off-by-one/scale cliff, and silent wrong-but-plausible traps (on 'comparison' operations/composites, solve the same input two ways with a 2-line crossover rule). In Generalize, earn every display formula or bound via a 2-4 step bridge from the running cast plus a compact `Symbol | Meaning | Value in running cast` table for multi-variable formulas, separate arbitrary conventions (with a 1-sentence alternative) from forced necessities where applicable, pair one surface-variation example (invariant holds) with one minimally different boundary failure (flipping one condition), and note the observable diagnostic symptom in the wild where applicable.",
+        "- ACTIVE TRANSFER & CHECKABLE RUBRIC: pick 2 fresh Transfer contexts dynamically from Forward, Debug, Invert, and Construct-from-spec (at least one applicable non-forward archetype on working/comprehensive non-primitives; interleave 1 prerequisite when >=2 exist), plus 1 sharpened look-alike non-case pointing to a non-BANNED [[related]] card (or a neutral everyday non-case if all related cards are BANNED). Close with a short full-sentence causal recap paragraph (NO condensed A -> B -> C arrow chains) and 3 plain checkable self-verification bullets (boundary definition + disqualifier, unseen input trace with invariant check, and—when parts are removable—a single-component ablation question).",
         "- READING ERGONOMICS & PUNCTUATION: avoid em/en dashes, keep paragraphs concise (1-3 short sentences, <=75 words), bold 1-2 load-bearing phrases per block, reserve inline backticks for real code/hex/identifiers (not plain numbers like 8 or 50 GB), and use bullets for 3+ parallel items. Note: `cmap.py write` / `batch-write` auto-cleans stray em/en dashes, plain-number backticks, filler widget lead-ins, and >75w paragraphs in code.",
         "- Every heading <=8 words, one idea, zero ': ' or ' -- ' double titles, zero boilerplate or 'Stage N' labels, zero bare card-title echoes, <60% stem overlap; >=140w (>=110w on short foundational cards) and >=2 prose paragraphs per content ## section.",
-        "- Generalize pairs formal rules/API contract with a concrete contrasting boundary case; Transfer & Retention uses 2 varied fresh contexts + 1 look-alike non-case + a short full-sentence causal recap paragraph (NO condensed A -> B -> C arrow chains) and an explain-it-back self-check.",
-        "- Widgets (optional): stepper (cells | hex-grid | trace | graph) uses a plain 3-5 word task title ('<Verb> <object>'), short 2-4 word action step labels (max 5w, for named Next/Prev footer buttons; never 'Step N'/'Stage N'), an optional 1-line expr strip showing the exact input and result above the stage, optional kind ('attempt'|'failure'|'patch'|'normal'), and a <=35w causal note; NEVER write filler lead-ins like 'Step through ... below.' right before ::widget[...]. Opt-in quiz items probe what breaks without key pieces.",
+        "- Widgets (optional): widgets.json MUST be a JSON object keyed by widget id (never a JSON array), e.g. `{\"<widget-id>\": {\"type\": \"diagram\", ...}}`; diagram edges need 1-3 word causal verb labels; stepper (cells | hex-grid | trace | graph) uses a plain 3-5 word task title ('<Verb> <object>'), short 2-4 word action step labels (max 5w; never 'Step N'/'Stage N'), synchronized expr tokens matching pointer/state names, optional kind ('attempt'|'failure'|'patch'|'normal'), <=35w causal note, and every step k>0 MUST change visible state; NEVER write filler lead-ins like 'Step through ... below.' right before ::widget[...] (prefer a 1-sentence predict-before-reveal question before failure/patch steppers). Opt-in quiz distractors map to distinct misconceptions (surface-overfitting, missing precondition, sibling swap).",
         "- Callouts optional and sparse (0-2 default, >=40w); no ####+ headings; no standalone bold pseudo-headings; no slop phrases ('In this section', 'delve', 'It is not X, it is Y').",
-        "- Zero unshown leaps (anti-curse-of-knowledge): unpack unfamiliar objects, operations, representations, and derivations at the point of use:",
+        "- Zero unshown leaps (anti-curse-of-knowledge): unpack unfamiliar objects, operations, representations, and derivations at the point of use. Never re-walk the same worked example or checklist in a trailing tail; each section advances once, and every tag in `lesson_tags` (e.g. `code-snippet`, `math-formula`) must be delivered:",
         "    Code:  a = [1, 2]; b = [3]; a.append(b) -> a == [1, 2, [3]] (nested, not extended); b.append(4) -> a == [1, 2, [3, 4]] (aliased).",
         "    Data:  258 as 16 bits = 0x0102 -> big-endian, increasing addresses [0x01, 0x02]; little-endian [0x02, 0x01].",
         "    Math:  sqrt(12) = sqrt(4 * 3) [factor 4] = sqrt(4) * sqrt(3) [product rule for nonnegative factors] = 2 * sqrt(3) [sqrt(4) = 2].",
@@ -819,6 +966,7 @@ def cmd_brief(args: argparse.Namespace, schema: dict[str, Any]) -> int:
             "  Concrete native surface (hex/table/code with `# state == ...` comments) and one minimal running cast.",
             "  - **Parallel item:** short plain-language point.",
             "  ## References",
+            "  - Author (Year). *Canonical Textbook Title*, Chapter X, Section Y. (reinterpreted, not copied verbatim)",
             "  - Primary Source (Year). *Title.* https://example.org/spec (or neutral lookup keywords)",
             "",
             "WORKFLOW (SINGLE-SHOT — NO PLAN LINT, NO READ LOOP, NO LINT LOOP):",
@@ -1956,3 +2104,265 @@ def cmd_batch_write(args: argparse.Namespace, schema: dict[str, Any]) -> int:
                 print(f"       ERROR: {e}")
 
     return 0 if not failed else 1
+
+
+def cmd_spine(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    """Emit a milestone-grouped study spine (or targeted prerequisite cone) from the DAG."""
+    del schema
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+    cards = {cid: c for cid, (_, c) in mdata.concepts.items()}
+    subset: set[str] | None = None
+    if args.goal:
+        if args.goal not in cards:
+            print(
+                f"error: goal card '{args.goal}' not found in concepts/ of {mdata.map_dir}",
+                file=sys.stderr,
+            )
+            return 2
+        subset = {args.goal} | (prerequisite_closure(args.goal, cards) & set(cards))
+
+    ordered = topo_order(cards, subset)
+    layers = compute_layers(cards)
+    max_layer = max((layers.get(cid, 0) for cid in ordered), default=0)
+
+    milestones: list[dict[str, Any]] = [
+        {"name": "Milestone 1: Ground Objects & Primitives", "cards": []},
+        {"name": "Milestone 2: Core Operations & Mechanics", "cards": []},
+        {"name": "Milestone 3: Representations, Properties & Constraints", "cards": []},
+        {"name": "Milestone 4: End-to-End Composites & Capstones", "cards": []},
+    ]
+    for cid in ordered:
+        c = cards[cid]
+        layer = layers.get(cid, 0)
+        role = c.get("role", "primitive")
+        entry = {
+            "id": cid,
+            "title": c.get("title"),
+            "role": role,
+            "layer": layer,
+            "status": c.get("status"),
+            "in_scope": bool(c.get("in_scope")),
+        }
+        if layer == 0 or role == "primitive":
+            milestones[0]["cards"].append(entry)
+        elif role == "composite" and (layer >= max(2, max_layer - 1)):
+            milestones[3]["cards"].append(entry)
+        elif role in ("representation", "property", "constraint"):
+            milestones[2]["cards"].append(entry)
+        elif role == "operation":
+            milestones[1]["cards"].append(entry)
+        else:
+            milestones[3]["cards"].append(entry)
+
+    non_empty = [m for m in milestones if m["cards"]]
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "map": mdata.map_dir.name,
+                    "goal": args.goal,
+                    "total_cards": len(ordered),
+                    "milestones": non_empty,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    goal_note = f" (goal={args.goal})" if args.goal else ""
+    print(
+        f"spine {mdata.map_dir.name}{goal_note}: {len(ordered)} card(s) across {len(non_empty)} milestone(s)"
+    )
+    for ms in non_empty:
+        print(f"\n{ms['name']} ({len(ms['cards'])}):")
+        for item in ms["cards"]:
+            scope_tag = "" if item["in_scope"] else ", out-of-scope"
+            print(
+                f"  - {item['id']} ({item['title']}) [L{item['layer']}, {item['role']}, {item['status']}{scope_tag}]"
+            )
+    return 0
+
+
+def cmd_suggest_syntheses(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    """Recommend high-value opt-in Mode C synthesis candidates (read-only; never auto-creates)."""
+    del schema
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+    concepts = {cid: c for cid, (_, c) in mdata.concepts.items()}
+    existing_sets = [
+        frozenset(c.get("composed_of", [])) for _, c in mdata.syntheses.values()
+    ]
+
+    # 1. Interaction candidates: pairs co-occurring in >=2 dependents' prerequisites/composed_of
+    pair_dependents: dict[tuple[str, str], list[str]] = {}
+    for cid, c in concepts.items():
+        in_map_p = sorted(p for p in c.get("prerequisites", []) if p in concepts)
+        for i in range(len(in_map_p)):
+            for j in range(i + 1, len(in_map_p)):
+                pair = (in_map_p[i], in_map_p[j])
+                pair_dependents.setdefault(pair, []).append(cid)
+
+    candidates: list[dict[str, Any]] = []
+    for (a, b), deps in sorted(
+        pair_dependents.items(), key=lambda kv: (-len(kv[1]), kv[0])
+    ):
+        if len(deps) < 2 or frozenset((a, b)) in existing_sets:
+            continue
+        slug = f"{a}-and-{b}"
+        candidates.append(
+            {
+                "archetype": "interaction",
+                "suggested_id": slug,
+                "composed_of": [a, b],
+                "score": len(deps),
+                "reason": f"Both feed {len(deps)} shared dependent(s): {', '.join(deps[:4])}",
+                "command": (
+                    f"python3 scripts/cmap.py scaffold {args.map_dir} {slug} --synthesis "
+                    f'--composed-of {a},{b} --title "{concepts[a]["title"]} and {concepts[b]["title"]} Interaction" '
+                    f'--domain {concepts[a].get("domain", "general")} --description "Interaction between {a} and {b}." '
+                    f"--tags synthesis,{concepts[a].get('domain', 'general')}"
+                ),
+            }
+        )
+
+    # 2. System/artifact build candidates: high-degree composites with >=3 in-map composed_of/prereqs
+    layers = compute_layers(concepts)
+    for cid, c in sorted(
+        concepts.items(),
+        key=lambda kv: (
+            -layers.get(kv[0], 0),
+            -len(kv[1].get("prerequisites", [])),
+            kv[0],
+        ),
+    ):
+        parts = [
+            p
+            for p in (c.get("composed_of") or c.get("prerequisites") or [])
+            if p in concepts
+        ]
+        if c.get("role") == "composite" and len(parts) >= 3:
+            bundle = list(dict.fromkeys([*parts[:5], cid]))
+            if frozenset(bundle) in existing_sets:
+                continue
+            slug = f"{cid}-end-to-end-build"
+            candidates.append(
+                {
+                    "archetype": "system-build",
+                    "suggested_id": slug,
+                    "composed_of": bundle,
+                    "score": layers.get(cid, 0) + len(bundle),
+                    "reason": f"Layer-{layers.get(cid, 0)} composite assembling {len(bundle)} concepts into an end-to-end pipeline",
+                    "command": (
+                        f"python3 scripts/cmap.py scaffold {args.map_dir} {slug} --synthesis "
+                        f'--composed-of {",".join(bundle)} --title "{c["title"]} End-to-End Build" '
+                        f'--domain {c.get("domain", "general")} --description "End-to-end build tracing {cid} across its components." '
+                        f"--tags synthesis,end-to-end"
+                    ),
+                }
+            )
+
+    candidates.sort(key=lambda x: (-x["score"], x["suggested_id"]))
+    top = candidates[: args.limit]
+    if args.json:
+        print(json.dumps({"map": mdata.map_dir.name, "candidates": top}, indent=2))
+        return 0
+
+    print(
+        f"suggest-syntheses {mdata.map_dir.name}: {len(top)} candidate(s) (opt-in only; none created)"
+    )
+    for cand in top:
+        print(
+            f"  - [{cand['archetype']}] {cand['suggested_id']} ({', '.join(cand['composed_of'])})"
+        )
+        print(f"    reason: {cand['reason']}")
+        print(f"    cmd:    {cand['command']}")
+    return 0
+
+
+def cmd_audit(args: argparse.Namespace, schema: dict[str, Any]) -> int:
+    """Deterministically sample highest-risk populated cards for a single batched pedagogical audit."""
+    mdata, rc = _load_or_fail(args.map_dir)
+    if not mdata:
+        return rc
+    cards_by_id = mdata.cards_by_id
+    layers = compute_layers(cards_by_id)
+    scored: list[tuple[int, str, dict[str, Any]]] = []
+    for cid, path, card, is_synth in mdata.all_entries():
+        if (
+            card.get("status") not in ("generated", "edited")
+            or not card.get("lesson", "").strip()
+        ):
+            continue
+        rel = str(path.relative_to(mdata.map_dir))
+        errs, warns, _, info = validate_single_card(
+            cid,
+            card,
+            rel,
+            is_synth,
+            schema,
+            mdata.concept_ids,
+            mdata.synthesis_ids,
+            cards_by_id,
+            layers,
+        )
+        risk = (
+            len(errs) * 10
+            + len(warns) * 3
+            + layers.get(cid, 0) * 2
+            + (3 if "failure-driven" in card.get("lesson_tags", []) else 0)
+            + (2 if card.get("role") in ("composite", "operation") else 0)
+        )
+        scored.append(
+            (
+                risk,
+                cid,
+                {
+                    "id": cid,
+                    "title": card.get("title"),
+                    "role": card.get("role"),
+                    "layer": layers.get(cid, 0),
+                    "risk_score": risk,
+                    "body_words": info["body_words"] if info else 0,
+                    "errors": len(errs),
+                    "warnings": len(warns),
+                    "defined_prior_ids": sorted(prerequisite_closure(cid, cards_by_id)),
+                },
+            )
+        )
+
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    sampled = [item[2] for item in scored[: args.sample]]
+    rubric = [
+        "1. Can a novice trace the Work example step by step without guessing an unshown step?",
+        "2. Is there a concrete failing/boundary case showing where the rule stops applying (and no unexplained 'by faith' formula jump)?",
+        "3. Could any paragraph be pasted unchanged into a different card (word-salad test)?",
+    ]
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "map": mdata.map_dir.name,
+                    "populated_total": len(scored),
+                    "sampled": sampled,
+                    "rubric": rubric,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    print(
+        f"audit {mdata.map_dir.name}: sampled {len(sampled)}/{len(scored)} highest-risk populated card(s)"
+    )
+    print("BINARY RUBRIC (route any NO straight into `cmap.py brief --mode repair`):")
+    for q in rubric:
+        print(f"  {q}")
+    print("\nSAMPLED CARDS:")
+    for s in sampled:
+        print(
+            f"  - {s['id']} [L{s['layer']}, {s['role']}, {s['body_words']}w, risk={s['risk_score']}, err={s['errors']}, warn={s['warnings']}]"
+        )
+    return 0

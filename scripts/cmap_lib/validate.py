@@ -251,6 +251,62 @@ def _check_index_file(
     ]
 
 
+def graph_health_advisories(mdata: Any, layers: dict[str, int]) -> list[str]:
+    """Non-blocking Mode A / map-wide curriculum-shape advisories."""
+    advisories: list[str] = []
+    concepts = {cid: card for cid, (_, card) in mdata.concepts.items()}
+    in_scope = {cid: c for cid, c in concepts.items() if c.get("in_scope")}
+    if len(in_scope) < 4:
+        return advisories
+
+    out_deg: dict[str, int] = defaultdict(int)
+    unmat_refs: dict[str, int] = defaultdict(int)
+    for cid, card in concepts.items():
+        for p in card.get("prerequisites", []):
+            if p in concepts:
+                out_deg[p] += 1
+            else:
+                unmat_refs[p] += 1
+
+    for cid, card in sorted(in_scope.items()):
+        prereqs = card.get("prerequisites", [])
+        in_map_prereqs = [p for p in prereqs if p in concepts]
+        if not in_map_prereqs and out_deg.get(cid, 0) == 0:
+            advisories.append(
+                f"concepts/{cid}.json: graph-health: orphan in-scope card (0 in-map prerequisites and 0 dependents)"
+            )
+        if len(prereqs) > 6:
+            advisories.append(
+                f"concepts/{cid}.json: graph-health: high prerequisite fan-in ({len(prereqs)} > 6); consider an intermediate composite"
+            )
+        cur_layer = layers.get(cid, 0)
+        for p in in_map_prereqs:
+            jump = cur_layer - layers.get(p, 0)
+            if jump >= 3:
+                advisories.append(
+                    f"concepts/{cid}.json: graph-health: layer jump L{layers.get(p, 0)} -> L{cur_layer} from '{p}' (gap={jump}); check for missing bridge concept"
+                )
+                break
+
+    tiers = {c.get("depth_tier") for c in in_scope.values()}
+    if tiers & {"working", "comprehensive"}:
+        roles_present = {c.get("role") for c in in_scope.values()}
+        missing_roles = [
+            r for r in ("operation", "constraint", "property") if r not in roles_present
+        ]
+        if missing_roles:
+            advisories.append(
+                f"map: graph-health: missing role coverage for working/comprehensive map ({', '.join(missing_roles)})"
+            )
+
+    for pid, cnt in sorted(unmat_refs.items(), key=lambda kv: (-kv[1], kv[0])):
+        if cnt >= 3:
+            advisories.append(
+                f"map: graph-health: unmaterialized prerequisite hotspot '{pid}' referenced by {cnt} cards"
+            )
+    return advisories
+
+
 def cmd_validate(args: argparse.Namespace, schema: dict[str, Any]) -> int:
     map_dir = Path(args.map_dir).resolve()
     mdata = load_map(map_dir)
@@ -320,6 +376,7 @@ def cmd_validate(args: argparse.Namespace, schema: dict[str, Any]) -> int:
                 warnings.append(
                     f"repeated H2 heading {entries[0][1]!r} across {len(entries)} cards (e.g. {[f for f, _ in entries[:4]]})"
                 )
+        warnings.extend(graph_health_advisories(mdata, layers))
 
     errors, warnings = split_strict(errors, warnings, args.strict)
 

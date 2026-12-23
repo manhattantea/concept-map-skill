@@ -41,7 +41,9 @@ def make_card(
     status: str = "skeleton",
     lesson: str = "",
     prerequisites: list[str] | None = None,
+    composed_of: list[str] | None = None,
     related: list[str] | None = None,
+    lesson_tags: list[str] | None = None,
     widgets: dict | None = None,
 ) -> dict:
     prereqs = list(prerequisites or [])
@@ -56,9 +58,9 @@ def make_card(
         "foundational": foundational if not prereqs else False,
         "status": status,
         "tags": ["core-test", "unit-case"],
-        "lesson_tags": ["mental-model", "worked-example"],
+        "lesson_tags": list(lesson_tags or ["mental-model", "worked-example"]),
         "prerequisites": prereqs,
-        "composed_of": [],
+        "composed_of": list(composed_of or []),
         "related": list(related or []),
         "lesson": lesson,
     }
@@ -1321,6 +1323,242 @@ class TestCleanAndBatchWrite(unittest.TestCase):
                 payload["failed"][0]["rule_counts"].get("repeated-h2-across-cards", 0),
                 1,
             )
+
+
+class TestPedagogyCohesionAndVerification(unittest.TestCase):
+    def test_conventions_ownership_and_risk_terms_in_brief(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            map_dir = write_map(
+                tmp,
+                [
+                    make_card(
+                        "base-bit",
+                        title="Base Bit",
+                        role="primitive",
+                        foundational=True,
+                        prerequisites=[],
+                    ),
+                    make_card(
+                        "sibling-byte",
+                        title="Sibling Byte",
+                        role="primitive",
+                        foundational=True,
+                        prerequisites=[],
+                    ),
+                    make_card(
+                        "mid-op",
+                        title="Mid Op",
+                        role="operation",
+                        depth_tier="working",
+                        foundational=False,
+                        prerequisites=["base-bit"],
+                        related=["sibling-byte"],
+                    ),
+                    make_card(
+                        "top-comp",
+                        title="Top Comp",
+                        role="composite",
+                        depth_tier="working",
+                        foundational=False,
+                        prerequisites=["mid-op", "base-bit"],
+                        composed_of=["mid-op", "base-bit"],
+                    ),
+                ],
+            )
+            (map_dir / "conventions.json").write_text(
+                json.dumps({"indexing": "0-based", "unit": "1 byte = 8 bits"}),
+                encoding="utf-8",
+            )
+            res = run_cmap("brief", str(map_dir), "mid-op", "--mode", "draft")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("MAP CONVENTIONS", res.stdout)
+            self.assertIn("0-based", res.stdout)
+            self.assertIn("OWNERSHIP BOUNDARIES", res.stdout)
+            self.assertIn("Already covered by prerequisites", res.stdout)
+            self.assertIn("Deferred to related/dependents", res.stdout)
+            self.assertIn("HIGH-RISK TERMS", res.stdout)
+            self.assertIn("ROLE PATTERN (operation)", res.stdout)
+            self.assertIn("DYNAMIC APPLICABILITY & SCAFFOLDING", res.stdout)
+            self.assertIn(
+                "widgets.json MUST be a JSON object keyed by widget id", res.stdout
+            )
+            self.assertIn("non-BANNED [[related]]", res.stdout)
+
+    def test_compound_ancestor_covers_non_banned_single_word_sibling(self) -> None:
+        from cmap_lib.terms import find_term_violations
+
+        cards = {
+            "prob-dist": make_card(
+                "prob-dist",
+                title="Probability Distribution",
+                role="representation",
+                foundational=True,
+                prerequisites=[],
+            ),
+            "probability": make_card(
+                "probability",
+                title="Probability",
+                role="property",
+                foundational=True,
+                prerequisites=[],
+            ),
+            "baseline": make_card(
+                "baseline",
+                title="Baseline",
+                role="representation",
+                foundational=False,
+                prerequisites=["softmax-op"],
+            ),
+            "softmax-op": make_card(
+                "softmax-op",
+                title="Softmax Op",
+                role="operation",
+                foundational=False,
+                prerequisites=["prob-dist"],
+                lesson="## Softmax\n\nEach output is a valid probability summing to one.\n",
+            ),
+        }
+        hits = find_term_violations(cards["softmax-op"], cards)
+        self.assertEqual(hits, [])
+        cards["softmax-op"]["lesson"] = (
+            "## Softmax\n\nUse a baseline offset for stability.\n"
+        )
+        banned_hits = find_term_violations(cards["softmax-op"], cards)
+        self.assertEqual([h["card_id"] for h in banned_hits], ["baseline"])
+        self.assertEqual(banned_hits[0]["kind"], "banned")
+
+    def test_stepper_noop_step_and_arrow_chain_recap_warnings(self) -> None:
+        lesson = "\n\n".join(
+            [
+                make_section("Locating Records in Memory", 180),
+                make_section("Tracing Pointer Arithmetic", 180)
+                + "\n\n::widget[step-demo]",
+                make_section("Checking Alignment Rules", 180),
+                make_section("Applying Offsets Elsewhere", 160)
+                + "\n\nRecap chain: raw bytes -> offset -> pointer -> value.\n",
+                "## References\n\n- Source. https://example.org\n",
+            ]
+        )
+        widgets = {
+            "step-demo": {
+                "type": "stepper",
+                "mode": "cells",
+                "title": "Trace Pointer Moves",
+                "steps": [
+                    {
+                        "label": "Start base",
+                        "items": ["A", "B"],
+                        "states": {"0": "active"},
+                        "note": "Start at index 0.",
+                    },
+                    {
+                        "label": "Repeat same",
+                        "items": ["A", "B"],
+                        "states": {"0": "active"},
+                        "note": "Nothing visibly changed here.",
+                    },
+                ],
+            }
+        }
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            map_dir = write_map(tmp, [make_card("demo-card", title="Demo Card")])
+            lf = tmp / "demo.md"
+            wf = tmp / "demo.widgets.json"
+            lf.write_text(lesson, encoding="utf-8")
+            wf.write_text(json.dumps(widgets), encoding="utf-8")
+            res = run_cmap(
+                "lint",
+                str(map_dir),
+                "--card",
+                "demo-card",
+                "--lesson-file",
+                str(lf),
+                "--widgets-file",
+                str(wf),
+                "--strict",
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("identical visual state to previous step", res.stdout)
+            self.assertIn("condensed arrow chain in closing section", res.stdout)
+
+    def test_spine_suggest_syntheses_audit_and_graph_health(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cards = [
+                make_card(
+                    "p-a",
+                    title="Prim A",
+                    role="primitive",
+                    depth_tier="working",
+                    foundational=True,
+                    prerequisites=[],
+                ),
+                make_card(
+                    "p-b",
+                    title="Prim B",
+                    role="primitive",
+                    depth_tier="working",
+                    foundational=True,
+                    prerequisites=[],
+                ),
+                make_card(
+                    "orphan-x",
+                    title="Orphan X",
+                    role="primitive",
+                    depth_tier="working",
+                    foundational=True,
+                    prerequisites=[],
+                ),
+                make_card(
+                    "op-1",
+                    title="Op One",
+                    role="operation",
+                    depth_tier="working",
+                    foundational=False,
+                    prerequisites=["p-a", "p-b"],
+                    status="generated",
+                    lesson=make_clean_lesson(),
+                ),
+                make_card(
+                    "comp-1",
+                    title="Comp One",
+                    role="composite",
+                    depth_tier="working",
+                    foundational=False,
+                    prerequisites=["p-a", "p-b", "op-1"],
+                    composed_of=["p-a", "p-b", "op-1"],
+                    lesson_tags=["mental-model", "worked-example", "failure-driven"],
+                ),
+            ]
+            map_dir = write_map(tmp, cards)
+
+            # validate --strict still exits 0 because graph-health advisories are non-blocking
+            val = run_cmap("validate", str(map_dir), "--strict")
+            self.assertEqual(val.returncode, 0, val.stdout + val.stderr)
+            self.assertIn("orphan in-scope card", val.stdout)
+            self.assertIn("missing role coverage", val.stdout)
+
+            # spine with --goal slices the cone
+            sp = run_cmap("spine", str(map_dir), "--goal", "comp-1", "--json")
+            self.assertEqual(sp.returncode, 0, sp.stderr)
+            sp_data = json.loads(sp.stdout)
+            self.assertEqual(sp_data["total_cards"], 4)
+
+            # suggest-syntheses recommends candidates without modifying disk
+            ss = run_cmap("suggest-syntheses", str(map_dir), "--json")
+            self.assertEqual(ss.returncode, 0, ss.stderr)
+            ss_data = json.loads(ss.stdout)
+            self.assertGreaterEqual(len(ss_data["candidates"]), 1)
+            self.assertFalse((map_dir / "syntheses").exists())
+
+            # audit samples populated cards
+            au = run_cmap("audit", str(map_dir), "--sample", "3", "--json")
+            self.assertEqual(au.returncode, 0, au.stderr)
+            au_data = json.loads(au.stdout)
+            self.assertEqual(au_data["populated_total"], 1)
+            self.assertEqual(au_data["sampled"][0]["id"], "op-1")
 
 
 if __name__ == "__main__":

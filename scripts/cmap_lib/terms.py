@@ -204,12 +204,27 @@ def find_term_violations(
             for raw in term_title_variants(cards_by_id[pid]):
                 allowed_ngrams.update(_variant_ngrams(raw))
 
+    allowed_compound_tokens: set[str] = set()
+    for ng in allowed_ngrams:
+        if len(ng) >= 2:
+            allowed_compound_tokens.update(ng)
+
     lexicon_ngrams: dict[tuple[str, ...], tuple[str, str]] = {}
     for cid, other in sorted(cards_by_id.items()):
         if cid == card_id or cid in allowed_ids:
             continue
+        other_layer = layer_map.get(cid, 0)
+        is_banned_card = (other_layer > card_layer) or (
+            card_id in prerequisite_closure(cid, cards_by_id)
+        )
         for raw in term_title_variants(other):
             for ng in _variant_ngrams(raw):
+                if (
+                    not is_banned_card
+                    and len(ng) == 1
+                    and ng[0] in allowed_compound_tokens
+                ):
+                    continue
                 lexicon_ngrams.setdefault(ng, (cid, raw))
     if not lexicon_ngrams:
         return []

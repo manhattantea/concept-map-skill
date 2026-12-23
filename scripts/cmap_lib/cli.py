@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from .commands import (
+    cmd_audit,
     cmd_batch_write,
     cmd_brief,
     cmd_clean,
@@ -17,6 +18,8 @@ from .commands import (
     cmd_reset,
     cmd_scaffold,
     cmd_scaffold_batch,
+    cmd_spine,
+    cmd_suggest_syntheses,
     cmd_sync,
     cmd_write,
 )
@@ -389,6 +392,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="Inline lint error text (for --mode repair)",
     )
 
+    p_sp = _add(
+        "spine",
+        "Group the prerequisite DAG into 3-5 ordered learning milestones (or a targeted --goal cone)",
+    )
+    p_sp.add_argument(
+        "--goal", help="Optional capstone card id to slice its prerequisite cone"
+    )
+    p_sp.add_argument(
+        "--json", action="store_true", help="Emit machine-readable JSON output"
+    )
+
+    p_ss = _add(
+        "suggest-syntheses",
+        "Recommend high-value opt-in Mode C synthesis candidates (read-only)",
+    )
+    p_ss.add_argument(
+        "--limit", type=int, default=5, help="Max candidates printed (default: 5)"
+    )
+    p_ss.add_argument(
+        "--json", action="store_true", help="Emit machine-readable JSON output"
+    )
+
+    p_au = _add(
+        "audit",
+        "Deterministically sample highest-risk populated cards for a single batched pedagogical review",
+    )
+    p_au.add_argument(
+        "--sample", type=int, default=5, help="Max cards to sample (default: 5)"
+    )
+    p_au.add_argument(
+        "--json", action="store_true", help="Emit machine-readable JSON output"
+    )
+
     return p
 
 
@@ -412,5 +448,8 @@ def main(argv: list[str] | None = None) -> int:
         "delete": cmd_delete,
         "reset": cmd_reset,
         "brief": cmd_brief,
+        "spine": cmd_spine,
+        "suggest-syntheses": cmd_suggest_syntheses,
+        "audit": cmd_audit,
     }
     return dispatch[args.cmd](args, schema)

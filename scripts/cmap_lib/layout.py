@@ -271,12 +271,27 @@ def prose_and_code_warnings(
         prev_nonempty = sline
 
     if widgets:
+        _visual_keys = (
+            "items",
+            "states",
+            "pointers",
+            "bytes",
+            "highlights",
+            "spans",
+            "state",
+            "changed",
+            "active_nodes",
+            "visited_nodes",
+            "active_edges",
+            "action",
+        )
         for wid, wspec in widgets.items():
             if not isinstance(wspec, dict) or wspec.get("type") != "stepper":
                 continue
             steps = wspec.get("steps")
             if not isinstance(steps, list):
                 continue
+            prev_visual: dict[str, Any] | None = None
             for idx, step in enumerate(steps, start=1):
                 if not isinstance(step, dict):
                     continue
@@ -292,6 +307,12 @@ def prose_and_code_warnings(
                     warnings.append(
                         f"{rel_path}: widget {wid!r} step {idx} stepper step note exceeds 35 words ({len(snote.split())} words); keep to 1-2 short causal sentences"
                     )
+                cur_visual = {k: step[k] for k in _visual_keys if k in step}
+                if prev_visual is not None and cur_visual and cur_visual == prev_visual:
+                    warnings.append(
+                        f"{rel_path}: widget {wid!r} step {idx} has identical visual state to previous step; every step must advance visible state"
+                    )
+                prev_visual = cur_visual
 
     for m in CODE_FENCE_RE.finditer(body):
         lang = m.group(2).strip().split()[0].lower() if m.group(2).strip() else ""
@@ -569,6 +590,70 @@ def inspect_lesson_layout(
         + [(f"widget:{wid}", wt) for wid, wt in titled_widgets]
     )
     warnings.extend(title_overlap_warnings(card, titled_items, rel_path, limits))
+
+    # Duplicate paragraph detection (catches stitched-tail / copy-pasted blocks)
+    seen_paras: dict[str, str] = {}
+    for para in re.split(r"\n\s*\n", uncode_body):
+        p = para.strip()
+        words = p.split()
+        if (
+            not p
+            or p.startswith(("#", ">", "-", "*", "|", "::widget["))
+            or len(words) < 15
+            or len({w.lower() for w in words}) < 5
+        ):
+            continue
+        norm_p = re.sub(r"\s+", " ", p).lower()
+        if norm_p in seen_paras:
+            warnings.append(
+                f"{rel_path}: duplicate paragraph detected ({p[:55]!r}...); remove repeated prose"
+            )
+        else:
+            seen_paras[norm_p] = p
+
+    # Broken LaTeX detection (double-escaped commands or control-char corruption)
+    for m_math in re.finditer(
+        r"(\$\$[\s\S]*?\$\$|\$(?!\s)[^$\n]+?(?<!\s)\$)", uncode_body
+    ):
+        span = m_math.group(0)
+        if re.search(r"\\\\[A-Za-z]+|[\x07\x08\x0c]|\t(?:heta|imes|ext|au)", span):
+            errors.append(
+                f"{rel_path}: broken LaTeX escaping in {span[:45]!r} (double backslash or control character)"
+            )
+            break
+
+    # Arrow-chain recap check on the final non-exempt content ## section
+    h2_matches = list(H2_RE.finditer(uncode_body))
+    final_content_text = ""
+    for idx_m, hm in enumerate(h2_matches):
+        h_name = hm.group(1).strip()
+        if normalize_heading(h_name) in EXEMPT_SHARED_HEADINGS:
+            continue
+        end_pos = (
+            h2_matches[idx_m + 1].start()
+            if idx_m + 1 < len(h2_matches)
+            else len(uncode_body)
+        )
+        final_content_text = uncode_body[hm.end() : end_pos]
+    if final_content_text:
+        for raw_ln in final_content_text.splitlines():
+            clean_ln = INLINE_CODE_RE.sub(" ", raw_ln).strip()
+            if not clean_ln or clean_ln.startswith(("#", "|", "::widget[")):
+                continue
+            if len(re.findall(r"(?:->|→)", clean_ln)) >= 2:
+                warnings.append(
+                    f"{rel_path}: condensed arrow chain in closing section ({clean_ln[:55]!r}...); write full causal sentences instead"
+                )
+                break
+
+    # Self-wikilink detection
+    card_id = (card.get("id") or "").strip()
+    if card_id and re.search(
+        rf"\[\[{re.escape(card_id)}(?:\|[^\]\n]+)?\]\]", uncode_body
+    ):
+        warnings.append(
+            f"{rel_path}: self-wikilink '[[{card_id}]]' inside its own lesson body"
+        )
 
     return {
         "errors": errors,
